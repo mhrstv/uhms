@@ -2,9 +2,13 @@ package database
 
 import (
 	"database/sql"
+	"errors"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
+	gormmysql "gorm.io/driver/mysql"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 type Config struct {
@@ -14,9 +18,7 @@ type Config struct {
 	Name     string `env:"MYSQL_DATABASE,required,notEmpty"`
 }
 
-// Open builds the pool without requiring MySQL to be up. Readiness checks
-// connectivity so a temporary database outage does not break liveness.
-func Open(settings Config) (*sql.DB, error) {
+func (settings Config) DriverConfig() *mysql.Config {
 	cfg := mysql.NewConfig()
 	cfg.User = settings.User
 	cfg.Passwd = settings.Password
@@ -25,13 +27,30 @@ func Open(settings Config) (*sql.DB, error) {
 	cfg.Addr = settings.Addr
 	cfg.ParseTime = true
 	cfg.Timeout = 3 * time.Second
+	cfg.Params = map[string]string{"time_zone": "'+00:00'"}
+	return cfg
+}
 
-	connector, err := mysql.NewConnector(cfg)
+func Open(settings Config) (*gorm.DB, error) {
+	connector, err := mysql.NewConnector(settings.DriverConfig())
 	if err != nil {
 		return nil, err
 	}
-	db := sql.OpenDB(connector)
-	db.SetMaxOpenConns(10)
-	db.SetConnMaxLifetime(3 * time.Minute)
+	pool := sql.OpenDB(connector)
+	pool.SetMaxOpenConns(10)
+	pool.SetConnMaxLifetime(3 * time.Minute)
+
+	db, err := gorm.Open(gormmysql.New(gormmysql.Config{
+		Conn:                      pool,
+		SkipInitializeWithVersion: true,
+	}), &gorm.Config{
+		DisableAutomaticPing: true,
+		TranslateError:       true,
+		NowFunc:              func() time.Time { return time.Now().UTC() },
+		Logger:               logger.Discard,
+	})
+	if err != nil {
+		return nil, errors.Join(err, pool.Close())
+	}
 	return db, nil
 }

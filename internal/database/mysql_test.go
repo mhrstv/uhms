@@ -22,7 +22,11 @@ func TestDatabaseConfig(t *testing.T) {
 	if cfg.Addr != "127.0.0.1:3307" {
 		t.Fatalf("unexpected default database address %q", cfg.Addr)
 	}
-	db, err := database.Open(cfg)
+	orm, err := database.Open(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db, err := orm.DB()
 	if err != nil {
 		t.Fatal(err)
 	}

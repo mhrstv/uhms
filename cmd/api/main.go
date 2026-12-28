@@ -39,7 +39,6 @@ func main() {
 	}
 }
 
-// The distroless image has no shell or HTTP client for Compose probes.
 func checkReady(url string) error {
 	client := http.Client{Timeout: 3 * time.Second}
 	resp, err := client.Get(url)
@@ -63,7 +62,11 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	db, err := database.Open(cfg.Database)
+	orm, err := database.Open(cfg.Database)
+	if err != nil {
+		return err
+	}
+	db, err := orm.DB()
 	if err != nil {
 		return err
 	}
