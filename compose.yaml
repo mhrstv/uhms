@@ -23,7 +23,9 @@ services:
       start_period: 20s
 
   api:
-    build: .
+    build:
+      context: .
+      target: api
     environment:
       <<: *database
       UHMS_DB_ADDR: mysql:3306
@@ -37,6 +39,18 @@ services:
       interval: 5s
       timeout: 3s
       retries: 5
+
+  migrate:
+    profiles: ["tools"]
+    build:
+      context: .
+      target: migrate
+    environment:
+      <<: *database
+      UHMS_DB_ADDR: mysql:3306
+    depends_on:
+      mysql:
+        condition: service_healthy
 
 volumes:
   mysql-data:
