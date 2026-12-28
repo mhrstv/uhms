@@ -21,11 +21,10 @@ jobs:
 
   smoke:
     runs-on: ubuntu-latest
-    env:
-      COMPOSE_ENV_FILES: .env.example
     steps:
       - uses: actions/checkout@v6
-      - run: docker compose up -d --build --wait --wait-timeout 120
+      - run: make up
+        timeout-minutes: 5
       - run: make migrate-up
       - run: |
           curl -fsS http://127.0.0.1:8080/healthz

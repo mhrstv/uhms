@@ -11,6 +11,11 @@ check:
 integration:
 	go test -race -tags=integration -count=1 ./...
 
+.env:
+	umask 077 && cp .env.example .env
+
+up down migrate-up migrate-down: | .env
+
 migrate-up:
 	docker compose run --rm --build migrate up
 
