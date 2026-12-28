@@ -11,9 +11,14 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
-func NewRouter(pingDB func(context.Context) error) http.Handler {
+func NewRouter(pingDB func(context.Context) error) *chi.Mux {
 	r := chi.NewRouter()
-	r.Use(middleware.RequestID, middleware.Recoverer)
+	r.Use(middleware.RequestID, handleErrors)
+	r.NotFound(func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, r, http.StatusNotFound, "not_found", "The requested endpoint does not exist.")
+	})
+	r.MethodNotAllowed(methodNotAllowed(r))
+	registerOpenAPI(r)
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})
@@ -22,7 +27,7 @@ func NewRouter(pingDB func(context.Context) error) http.Handler {
 		defer cancel()
 		if err := pingDB(ctx); err != nil {
 			slog.WarnContext(ctx, "database probe failed", "request_id", middleware.GetReqID(ctx), "error", err)
-			http.Error(w, "database unavailable", http.StatusServiceUnavailable)
+			writeError(w, r, http.StatusServiceUnavailable, "database_unavailable", "The database is temporarily unavailable.")
 			return
 		}
 		w.WriteHeader(http.StatusOK)

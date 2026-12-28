@@ -1,0 +1,219 @@
+package httpapi
+
+import (
+	"io"
+	"log/slog"
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/swaggest/swgui"
+	"github.com/swaggest/swgui/v5emb"
+)
+
+func registerOpenAPI(r chi.Router) {
+	ui := v5emb.NewHandlerWithConfig(swgui.Config{
+		Title:       "UHMS API",
+		BasePath:    "/docs",
+		SwaggerJSON: "/openapi.yaml",
+		SettingsUI:  map[string]string{"defaultModelsExpandDepth": "1"},
+	})
+	r.Get("/docs", ui.ServeHTTP)
+	r.Get("/docs/*", ui.ServeHTTP)
+	r.Get("/openapi.yaml", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/yaml")
+		if _, err := io.WriteString(w, openAPI); err != nil {
+			slog.ErrorContext(r.Context(), "writing OpenAPI specification", "error", err)
+		}
+	})
+}
+
+const openAPI = `openapi: 3.0.3
+info:
+  title: Uptime and Health Monitoring Service
+  version: 0.1.0
+  description: |
+    Use the probes to distinguish a running API from one that can reach MySQL.
+    Each response includes an X-Request-ID header for correlating errors with logs.
+    JSON request bodies must be a single UTF-8 object of at most 1 MiB.
+    Unknown and duplicate fields are rejected.
+
+    | HTTP status | Error code | Meaning |
+    | --- | --- | --- |
+    | 400 | invalid_json | The JSON object does not match the expected structure. |
+    | 404 | not_found | No endpoint matches the path. |
+    | 405 | method_not_allowed | Check the Allow response header for supported methods. |
+    | 413 | payload_too_large | The body exceeds 1 MiB. |
+    | 415 | unsupported_media_type | Send UTF-8 JSON with the application/json media type. |
+    | 422 | validation_failed | Check error.fields for the failed rules and JSON field paths. |
+    | 500 | internal_error | The server encountered an unexpected error. |
+    | 503 | database_unavailable | MySQL did not respond successfully. |
+servers:
+  - url: /
+paths:
+  /healthz:
+    get:
+      operationId: checkLiveness
+      tags: [Operations]
+      summary: Check whether the API is running
+      responses:
+        '200':
+          description: The API is serving requests. This probe does not contact MySQL.
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /readyz:
+    get:
+      operationId: checkReadiness
+      tags: [Operations]
+      summary: Check whether the API can reach MySQL
+      responses:
+        '200':
+          description: MySQL responded within two seconds.
+        '503':
+          description: MySQL is unavailable or the probe timed out.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: database_unavailable
+                  message: The database is temporarily unavailable.
+                  request_id: request-123
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /metrics:
+    get:
+      operationId: getMetrics
+      tags: [Operations]
+      summary: Scrape Prometheus metrics
+      responses:
+        '200':
+          description: Go runtime and process metrics.
+          content:
+            text/plain:
+              schema:
+                type: string
+  /docs:
+    get:
+      operationId: getSwaggerUI
+      tags: [API reference]
+      summary: Open Swagger UI
+      responses:
+        '200':
+          description: Interactive API reference.
+          content:
+            text/html:
+              schema:
+                type: string
+  /openapi.yaml:
+    get:
+      operationId: getOpenAPI
+      tags: [API reference]
+      summary: Download the OpenAPI specification
+      responses:
+        '200':
+          description: OpenAPI 3 specification in YAML.
+          content:
+            application/yaml:
+              schema:
+                type: string
+components:
+  schemas:
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error:
+          type: object
+          additionalProperties: false
+          required: [code, message, request_id]
+          properties:
+            code:
+              type: string
+              description: Stable error identifier for client logic.
+            message:
+              type: string
+            request_id:
+              type: string
+              minLength: 1
+              description: The value of the X-Request-ID response header.
+            fields:
+              type: array
+              items:
+                $ref: '#/components/schemas/FieldError'
+    FieldError:
+      type: object
+      additionalProperties: false
+      required: [field, rule]
+      properties:
+        field:
+          type: string
+          minLength: 1
+          description: JSON field path, including any array indexes.
+        rule:
+          type: string
+          description: The validation rule that failed.
+        parameter:
+          type: string
+          description: The rule's constraint, such as a minimum length.
+  responses:
+    InvalidJSON:
+      description: The body is missing, malformed or does not match the request shape (400).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: invalid_json
+              message: Send one valid JSON object with only the expected fields and types.
+              request_id: request-123
+    PayloadTooLarge:
+      description: The body exceeds 1 MiB (413).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: payload_too_large
+              message: The request body exceeds 1 MiB.
+              request_id: request-123
+    UnsupportedMediaType:
+      description: Expected UTF-8 application/json (415).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: unsupported_media_type
+              message: Send UTF-8 JSON with Content-Type application/json.
+              request_id: request-123
+    ValidationFailed:
+      description: One or more request fields failed validation (422).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: validation_failed
+              message: One or more fields are invalid.
+              request_id: request-123
+              fields:
+                - field: email
+                  rule: email
+    InternalError:
+      description: The API encountered an unexpected error.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: internal_error
+              message: An unexpected error occurred.
+              request_id: request-123
+`

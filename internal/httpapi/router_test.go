@@ -2,14 +2,72 @@ package httpapi_test
 
 import (
 	"context"
+	"encoding/json/v2"
 	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"github.com/mhrstv/uhms/internal/httpapi"
 )
+
+func assertAPIError(t *testing.T, rec *httptest.ResponseRecorder, code string) {
+	t.Helper()
+	require.Equal(t, "application/json", rec.Header().Get("Content-Type"))
+	id := rec.Header().Get("X-Request-ID")
+	require.NotEmpty(t, id)
+	var body struct {
+		Error struct {
+			Code      string `json:"code"`
+			Message   string `json:"message"`
+			RequestID string `json:"request_id"`
+		} `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+	require.Equal(t, code, body.Error.Code)
+	require.NotEmpty(t, body.Error.Message)
+	require.Equal(t, id, body.Error.RequestID)
+}
+
+func TestRouterErrors(t *testing.T) {
+	router := httpapi.NewRouter(func(context.Context) error { panic("private details") })
+	for _, tt := range []struct {
+		method, path string
+		status       int
+		code         string
+	}{
+		{"GET", "/api/missing", 404, "not_found"},
+		{"POST", "/healthz", 405, "method_not_allowed"},
+		{"GET", "/readyz", 500, "internal_error"},
+	} {
+		t.Run(tt.code, func(t *testing.T) {
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, httptest.NewRequest(tt.method, tt.path, nil))
+			require.Equal(t, tt.status, rec.Code)
+			assertAPIError(t, rec, tt.code)
+			require.NotContains(t, rec.Body.String(), "private details")
+			if tt.status == http.StatusMethodNotAllowed {
+				require.Equal(t, "GET", rec.Header().Get("Allow"))
+			}
+		})
+	}
+}
+
+func TestPanicAfterResponseStarted(t *testing.T) {
+	router := httpapi.NewRouter(nil)
+	router.Get("/test", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		panic("late failure")
+	})
+	rec := httptest.NewRecorder()
+	require.PanicsWithValue(t, http.ErrAbortHandler, func() {
+		router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/test", nil))
+	})
+	require.Empty(t, rec.Body.String())
+}
 
 func TestHealthEndpoints(t *testing.T) {
 	for _, tt := range []struct {
@@ -39,6 +97,9 @@ func TestHealthEndpoints(t *testing.T) {
 			}
 			if tt.dbErr != nil && strings.Contains(rec.Body.String(), tt.dbErr.Error()) {
 				t.Error("database error exposed to client")
+			}
+			if tt.wantStatus == http.StatusServiceUnavailable {
+				assertAPIError(t, rec, "database_unavailable")
 			}
 			if tt.path == "/metrics" && !strings.Contains(rec.Body.String(), "go_goroutines") {
 				t.Error("missing Go runtime metrics")
