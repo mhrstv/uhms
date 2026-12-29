@@ -15,6 +15,7 @@ import (
 
 	"github.com/mhrstv/uhms/internal/database"
 	"github.com/mhrstv/uhms/internal/httpapi"
+	"github.com/mhrstv/uhms/internal/user"
 )
 
 type config struct {
@@ -76,9 +77,10 @@ func run() error {
 		}
 	}()
 
+	users := user.NewService(orm)
 	server := &http.Server{
 		Addr:              cfg.HTTPAddr,
-		Handler:           httpapi.NewRouter(db.PingContext),
+		Handler:           httpapi.NewRouter(httpapi.Dependencies{PingDB: db.PingContext, RegisterUser: users.Register}),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       time.Minute,
 	}

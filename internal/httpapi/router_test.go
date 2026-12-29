@@ -14,26 +14,34 @@ import (
 	"github.com/mhrstv/uhms/internal/httpapi"
 )
 
-func assertAPIError(t *testing.T, rec *httptest.ResponseRecorder, code string) {
+type validationField struct {
+	Field     string `json:"field"`
+	Rule      string `json:"rule"`
+	Parameter string `json:"parameter"`
+}
+
+func assertAPIError(t *testing.T, rec *httptest.ResponseRecorder, code string) []validationField {
 	t.Helper()
 	require.Equal(t, "application/json", rec.Header().Get("Content-Type"))
 	id := rec.Header().Get("X-Request-ID")
 	require.NotEmpty(t, id)
 	var body struct {
 		Error struct {
-			Code      string `json:"code"`
-			Message   string `json:"message"`
-			RequestID string `json:"request_id"`
+			Code      string            `json:"code"`
+			Message   string            `json:"message"`
+			RequestID string            `json:"request_id"`
+			Fields    []validationField `json:"fields"`
 		} `json:"error"`
 	}
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 	require.Equal(t, code, body.Error.Code)
 	require.NotEmpty(t, body.Error.Message)
 	require.Equal(t, id, body.Error.RequestID)
+	return body.Error.Fields
 }
 
 func TestRouterErrors(t *testing.T) {
-	router := httpapi.NewRouter(func(context.Context) error { panic("private details") })
+	router := httpapi.NewRouter(httpapi.Dependencies{PingDB: func(context.Context) error { panic("private details") }})
 	for _, tt := range []struct {
 		method, path string
 		status       int
@@ -57,7 +65,7 @@ func TestRouterErrors(t *testing.T) {
 }
 
 func TestPanicAfterResponseStarted(t *testing.T) {
-	router := httpapi.NewRouter(nil)
+	router := httpapi.NewRouter(httpapi.Dependencies{})
 	router.Get("/test", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 		panic("late failure")
@@ -83,13 +91,13 @@ func TestHealthEndpoints(t *testing.T) {
 	} {
 		t.Run(tt.path+" "+http.StatusText(tt.wantStatus), func(t *testing.T) {
 			pings := 0
-			handler := httpapi.NewRouter(func(ctx context.Context) error {
+			handler := httpapi.NewRouter(httpapi.Dependencies{PingDB: func(ctx context.Context) error {
 				pings++
 				if _, ok := ctx.Deadline(); !ok {
 					t.Error("database probe has no deadline")
 				}
 				return tt.dbErr
-			})
+			}})
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, tt.path, nil))
 			if rec.Code != tt.wantStatus || pings != tt.wantPings {

@@ -45,7 +45,7 @@ func TestJSONHandler(t *testing.T) {
 		{"invalid fields", jsonType, `{"display_name":"A","contact":{"email":"private value"}}`, 422, "validation_failed"},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			router := httpapi.NewRouter(nil)
+			router := httpapi.NewRouter(httpapi.Dependencies{})
 			router.Post("/test", httpapi.JSONHandler(func(w http.ResponseWriter, _ *http.Request, in input) {
 				require.Equal(t, "Ada", in.Name)
 				require.Equal(t, "ada@example.org", in.Contact.Email)

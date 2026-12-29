@@ -42,6 +42,7 @@ info:
     | 400 | invalid_json | The JSON object does not match the expected structure. |
     | 404 | not_found | No endpoint matches the path. |
     | 405 | method_not_allowed | Check the Allow response header for supported methods. |
+    | 409 | email_taken | This email address is already registered. |
     | 413 | payload_too_large | The body exceeds 1 MiB. |
     | 415 | unsupported_media_type | Send UTF-8 JSON with the application/json media type. |
     | 422 | validation_failed | Check error.fields for the failed rules and JSON field paths. |
@@ -50,6 +51,48 @@ info:
 servers:
   - url: /
 paths:
+  /api/register:
+    post:
+      operationId: registerUser
+      tags: [Users]
+      summary: Register a user account
+      description: |
+        Anyone can register. The server assigns the user role and generates the ID.
+        Names and email are trimmed. Email is stored in lowercase and must be unique.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: The newly registered user.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/InvalidJSON'
+        '409':
+          description: This email address is already registered.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: email_taken
+                  message: This email address is already registered.
+                  request_id: request-123
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /healthz:
     get:
       operationId: checkLiveness
@@ -119,6 +162,58 @@ paths:
                 type: string
 components:
   schemas:
+    RegisterRequest:
+      type: object
+      additionalProperties: false
+      required: [email, first_name, last_name, password]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 255
+          example: ada@example.org
+        first_name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          example: Ada
+        last_name:
+          type: string
+          minLength: 1
+          maxLength: 100
+          example: Lovelace
+        password:
+          type: string
+          format: password
+          writeOnly: true
+          minLength: 8
+          maxLength: 72
+          description: At least 8 characters and at most 72 UTF-8 bytes. Cannot consist entirely of whitespace.
+    User:
+      type: object
+      additionalProperties: false
+      required: [id, email, first_name, last_name, role, created_at, updated_at]
+      properties:
+        id:
+          type: integer
+          format: int64
+          minimum: 1
+        email:
+          type: string
+          format: email
+        first_name:
+          type: string
+        last_name:
+          type: string
+        role:
+          type: string
+          enum: [user, admin]
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
     ErrorResponse:
       type: object
       additionalProperties: false

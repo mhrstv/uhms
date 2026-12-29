@@ -26,10 +26,14 @@ type apiError struct {
 func writeError(w http.ResponseWriter, r *http.Request, status int, code, message string, fields ...fieldError) {
 	id := middleware.GetReqID(r.Context())
 	body := apiError{Code: code, Message: message, RequestID: id, Fields: fields}
+	writeJSON(w, r, status, map[string]apiError{"error": body})
+}
+
+func writeJSON(w http.ResponseWriter, r *http.Request, status int, body any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	if err := json.MarshalWrite(w, map[string]apiError{"error": body}); err != nil {
-		slog.ErrorContext(r.Context(), "writing error response", "request_id", id, "error", err)
+	if err := json.MarshalWrite(w, body); err != nil {
+		slog.ErrorContext(r.Context(), "writing JSON response", "request_id", middleware.GetReqID(r.Context()), "error", err)
 	}
 }
 

@@ -15,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/mhrstv/uhms/internal/httpapi"
+	"github.com/mhrstv/uhms/internal/user"
 )
 
 func loadOpenAPI(t *testing.T, router http.Handler) *openapi3.T {
@@ -30,7 +31,7 @@ func loadOpenAPI(t *testing.T, router http.Handler) *openapi3.T {
 }
 
 func TestOpenAPIRoutes(t *testing.T) {
-	router := httpapi.NewRouter(nil)
+	router := httpapi.NewRouter(httpapi.Dependencies{})
 	doc := loadOpenAPI(t, router)
 	err := chi.Walk(router, func(method, path string, _ http.Handler, _ ...func(http.Handler) http.Handler) error {
 		if path == "/docs/*" {
@@ -51,13 +52,14 @@ func TestOpenAPIRoutes(t *testing.T) {
 }
 
 func TestOpenAPIErrorExamples(t *testing.T) {
-	type input struct {
-		Email string `json:"email" validate:"email"`
-	}
-	router := httpapi.NewRouter(func(context.Context) error { return errors.New("offline") })
-	router.Post("/test", httpapi.JSONHandler(func(http.ResponseWriter, *http.Request, input) {
-		t.Error("invalid request reached the handler")
-	}))
+	router := httpapi.NewRouter(httpapi.Dependencies{
+		PingDB: func(context.Context) error { return errors.New("offline") },
+		RegisterUser: func(context.Context, user.Registration) (user.User, error) {
+			return user.User{}, user.ErrEmailTaken
+		},
+	})
+	invalid := registration()
+	invalid["email"] = "invalid"
 	router.Get("/panic", func(http.ResponseWriter, *http.Request) { panic("test") })
 	doc := loadOpenAPI(t, router)
 	for _, tt := range []struct {
@@ -65,10 +67,11 @@ func TestOpenAPIErrorExamples(t *testing.T) {
 		status                        int
 		component                     string
 	}{
-		{"POST", "/test", "application/json", "{", 400, "InvalidJSON"},
-		{"POST", "/test", "application/json", strings.Repeat(" ", 1<<20+1), 413, "PayloadTooLarge"},
-		{"POST", "/test", "text/plain", "{}", 415, "UnsupportedMediaType"},
-		{"POST", "/test", "application/json", `{"email":"invalid"}`, 422, "ValidationFailed"},
+		{"POST", "/api/register", "application/json", "{", 400, ""},
+		{"POST", "/api/register", "application/json", jsonString(t, registration()), 409, ""},
+		{"POST", "/api/register", "application/json", strings.Repeat(" ", 1<<20+1), 413, ""},
+		{"POST", "/api/register", "text/plain", "{}", 415, ""},
+		{"POST", "/api/register", "application/json", jsonString(t, invalid), 422, ""},
 		{"GET", "/panic", "", "", 500, "InternalError"},
 		{"GET", "/readyz", "", "", 503, ""},
 	} {
@@ -81,7 +84,7 @@ func TestOpenAPIErrorExamples(t *testing.T) {
 			require.Equal(t, tt.status, rec.Code)
 			response := doc.Components.Responses[tt.component]
 			if tt.component == "" {
-				response = doc.Paths.Value(tt.path).Get.Responses.Status(tt.status)
+				response = doc.Paths.Value(tt.path).GetOperation(tt.method).Responses.Status(tt.status)
 			}
 			require.NotNil(t, response)
 			content := response.Value.Content.Get(rec.Header().Get("Content-Type"))
@@ -95,7 +98,7 @@ func TestOpenAPIErrorExamples(t *testing.T) {
 }
 
 func TestSwaggerUI(t *testing.T) {
-	router := httpapi.NewRouter(nil)
+	router := httpapi.NewRouter(httpapi.Dependencies{})
 	for _, path := range []string{"/docs", "/docs/", "/docs/swagger-ui.css", "/docs/swagger-ui-bundle.js", "/docs/swagger-ui-standalone-preset.js"} {
 		t.Run(path, func(t *testing.T) {
 			rec := httptest.NewRecorder()
