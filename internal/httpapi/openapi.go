@@ -46,6 +46,7 @@ info:
     | 403 | invalid_current_password | Confirm a sensitive change with the current password. |
     | 404 | not_found | No endpoint matches the path. |
     | 404 | user_not_found | The requested user does not exist. |
+    | 404 | monitor_not_found | The requested monitor does not exist. |
     | 405 | method_not_allowed | Check the Allow response header for supported methods. |
     | 409 | email_taken | This email address is already registered. |
     | 413 | payload_too_large | The body exceeds 1 MiB. |
@@ -326,6 +327,169 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '500':
           $ref: '#/components/responses/InternalError'
+  /api/monitors:
+    get:
+      operationId: listMonitors
+      tags: [Monitors]
+      summary: List your monitors or all monitors as an administrator
+      description: Results are ordered by ID. Public visibility does not grant management access.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: page
+          schema: {type: integer, minimum: 1, default: 1}
+        - in: query
+          name: page_size
+          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+      responses:
+        '200':
+          description: A page of monitors and the total visible count.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MonitorList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      operationId: createMonitor
+      tags: [Monitors]
+      summary: Create an HTTP or TCP monitor
+      description: |
+        The signed-in account owns the monitor. Monitors start enabled and private.
+        The default interval is 60 seconds. The default timeout is 5000 ms or the
+        interval if shorter. HTTP checks default to GET and expect status 200.
+        Omit method and expected_status for TCP checks.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateMonitorRequest'
+            examples:
+              http:
+                value:
+                  name: Website
+                  type: http
+                  target: https://example.org/health
+                  method: GET
+                  expected_status: 200
+                  interval_seconds: 60
+                  timeout_ms: 5000
+              tcp:
+                value:
+                  name: Database
+                  type: tcp
+                  target: db.example.org:3306
+                  enabled: false
+      responses:
+        '201':
+          $ref: '#/components/responses/Monitor'
+        '400':
+          $ref: '#/components/responses/InvalidJSON'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/monitors/{monitorId}:
+    parameters:
+      - name: monitorId
+        in: path
+        required: true
+        schema: {type: integer, format: int64, minimum: 1}
+    get:
+      operationId: getMonitor
+      tags: [Monitors]
+      summary: Read a monitor as its owner or an administrator
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          $ref: '#/components/responses/Monitor'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/MonitorNotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    put:
+      operationId: updateMonitor
+      tags: [Monitors]
+      summary: Edit, pause or resume a monitor as its owner or an administrator
+      description: |
+        Provide at least one setting. Omitted settings are preserved.
+        Set enabled to false to pause or true to resume immediately.
+        Changing the type requires a compatible target. Switching to TCP clears HTTP settings.
+        Changes to the target, type, method, expected status or timeout reset the health state.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/MonitorChanges'
+            examples:
+              pause:
+                value: {enabled: false}
+              resume:
+                value: {enabled: true}
+              edit:
+                value: {interval_seconds: 30, timeout_ms: 2000, is_public: true}
+      responses:
+        '200':
+          $ref: '#/components/responses/Monitor'
+        '400':
+          $ref: '#/components/responses/InvalidJSON'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/MonitorNotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    delete:
+      operationId: deleteMonitor
+      tags: [Monitors]
+      summary: Delete a monitor as its owner or an administrator
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: The monitor was deleted.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/MonitorNotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /healthz:
     get:
       operationId: checkLiveness
@@ -539,6 +703,77 @@ components:
         updated_at:
           type: string
           format: date-time
+    CreateMonitorRequest:
+      allOf:
+        - $ref: '#/components/schemas/MonitorChanges'
+        - type: object
+          required: [name, type, target]
+    MonitorChanges:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        name: {type: string, minLength: 1, maxLength: 150}
+        type: {type: string, enum: [http, tcp]}
+        target:
+          type: string
+          minLength: 1
+          maxLength: 512
+          description: Absolute HTTP or HTTPS URL without credentials or fragment, or TCP host and port such as db.example.org:3306 or [::1]:8080.
+        method:
+          type: string
+          enum: [GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS]
+          description: HTTP only.
+        expected_status:
+          type: integer
+          minimum: 100
+          maximum: 599
+          description: HTTP only.
+        interval_seconds: {type: integer, minimum: 1, maximum: 86400}
+        timeout_ms:
+          type: integer
+          minimum: 1
+          maximum: 86400000
+          description: Cannot exceed the check interval in milliseconds.
+        enabled: {type: boolean}
+        is_public: {type: boolean}
+    Monitor:
+      type: object
+      additionalProperties: false
+      required: [id, owner_id, name, type, target, interval_seconds, timeout_ms, enabled, is_public, current_status, consecutive_failures, next_check_at, created_at, updated_at]
+      properties:
+        id: {type: integer, format: int64, minimum: 1}
+        owner_id: {type: integer, format: int64, minimum: 1}
+        name: {type: string}
+        type: {type: string, enum: [http, tcp]}
+        target: {type: string}
+        method: {type: string}
+        expected_status: {type: integer}
+        interval_seconds: {type: integer}
+        timeout_ms: {type: integer}
+        enabled: {type: boolean}
+        is_public: {type: boolean}
+        current_status: {type: string, enum: [unknown, up, down]}
+        consecutive_failures: {type: integer, minimum: 0}
+        next_check_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Null while paused.
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    MonitorList:
+      type: object
+      additionalProperties: false
+      required: [monitors, page, page_size, total]
+      properties:
+        monitors:
+          type: array
+          items:
+            $ref: '#/components/schemas/Monitor'
+        page: {type: integer, minimum: 1}
+        page_size: {type: integer, minimum: 1, maximum: 100}
+        total: {type: integer, format: int64, minimum: 0}
     ErrorResponse:
       type: object
       additionalProperties: false
@@ -578,6 +813,23 @@ components:
           type: string
           description: The rule's constraint, such as a minimum length.
   responses:
+    Monitor:
+      description: The monitor configuration and current health state.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Monitor'
+    MonitorNotFound:
+      description: The requested monitor does not exist.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: monitor_not_found
+              message: The requested monitor does not exist.
+              request_id: request-123
     UserProfile:
       description: The user profile.
       content:

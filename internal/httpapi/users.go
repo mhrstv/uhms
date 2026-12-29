@@ -4,10 +4,8 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 
-	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/mhrstv/uhms/internal/auth"
@@ -61,18 +59,8 @@ func (deps Dependencies) createUser(w http.ResponseWriter, r *http.Request, inpu
 	writeJSON(w, r, http.StatusCreated, userResponse(created))
 }
 
-func profileID(w http.ResponseWriter, r *http.Request) (int64, bool) {
-	raw := chi.URLParam(r, "userId")
-	id, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || id <= 0 || strconv.FormatInt(id, 10) != raw {
-		validationError(w, r, fieldError{Field: "userId", Rule: "positive_integer"})
-		return 0, false
-	}
-	return id, true
-}
-
 func (deps Dependencies) getUser(w http.ResponseWriter, r *http.Request) {
-	id, ok := profileID(w, r)
+	id, ok := resourceID(w, r, "userId")
 	if !ok {
 		return
 	}
@@ -85,7 +73,7 @@ func (deps Dependencies) getUser(w http.ResponseWriter, r *http.Request) {
 }
 
 func (deps Dependencies) updateUser(w http.ResponseWriter, r *http.Request, input updateUserRequest) {
-	id, ok := profileID(w, r)
+	id, ok := resourceID(w, r, "userId")
 	if !ok {
 		return
 	}
@@ -102,7 +90,7 @@ func (deps Dependencies) updateUser(w http.ResponseWriter, r *http.Request, inpu
 }
 
 func (deps Dependencies) deleteUser(w http.ResponseWriter, r *http.Request) {
-	id, ok := profileID(w, r)
+	id, ok := resourceID(w, r, "userId")
 	if !ok {
 		return
 	}

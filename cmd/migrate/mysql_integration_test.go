@@ -13,7 +13,7 @@ import (
 	"github.com/mhrstv/uhms/migrations"
 )
 
-func TestAccountMigrations(t *testing.T) {
+func TestMigrations(t *testing.T) {
 	cfg, db := testmysql.Start(t)
 	t.Setenv("UHMS_DB_ADDR", cfg.Addr)
 	t.Setenv("MYSQL_DATABASE", cfg.Name)
@@ -39,6 +39,13 @@ func TestAccountMigrations(t *testing.T) {
 	require.True(t, db.Migrator().HasTable("revoked_tokens"))
 	require.True(t, db.Migrator().HasIndex("revoked_tokens", "revoked_tokens_expires_at_idx"))
 	require.NoError(t, runner.Steps(1))
+	require.True(t, db.Migrator().HasColumn("users", "session_version"))
+	require.NoError(t, runner.Steps(1))
+	require.True(t, db.Migrator().HasTable("monitors"))
+	require.True(t, db.Migrator().HasIndex("monitors", "monitors_due_idx"))
+	require.True(t, db.Migrator().HasIndex("monitors", "monitors_owner_idx"))
+	require.NoError(t, run([]string{"down"}))
+	require.False(t, db.Migrator().HasTable("monitors"))
 	require.True(t, db.Migrator().HasColumn("users", "session_version"))
 	require.NoError(t, run([]string{"down"}))
 	require.False(t, db.Migrator().HasColumn("users", "session_version"))

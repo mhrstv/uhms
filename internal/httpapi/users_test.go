@@ -3,8 +3,6 @@ package httpapi_test
 import (
 	"context"
 	"net/http"
-	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -13,17 +11,6 @@ import (
 	"github.com/mhrstv/uhms/internal/httpapi"
 	"github.com/mhrstv/uhms/internal/user"
 )
-
-func userRequest(router http.Handler, method, path, token, body string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, path, strings.NewReader(body))
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
-	}
-	req.Header.Set("Content-Type", "application/json")
-	rec := httptest.NewRecorder()
-	router.ServeHTTP(rec, req)
-	return rec
-}
 
 func TestUserPermissions(t *testing.T) {
 	router := httpapi.NewRouter(httpapi.Dependencies{
@@ -43,10 +30,10 @@ func TestUserPermissions(t *testing.T) {
 		{"PUT", "/api/users/1", `{"role":"admin"}`},
 	} {
 		t.Run(tt.method+" "+tt.path, func(t *testing.T) {
-			rec := userRequest(router, tt.method, tt.path, "", tt.body)
+			rec := apiRequest(router, tt.method, tt.path, "", tt.body)
 			require.Equal(t, http.StatusUnauthorized, rec.Code)
 			assertAPIError(t, rec, "unauthorized")
-			rec = userRequest(router, tt.method, tt.path, "user-token", tt.body)
+			rec = apiRequest(router, tt.method, tt.path, "user-token", tt.body)
 			require.Equal(t, http.StatusForbidden, rec.Code)
 			assertAPIError(t, rec, "forbidden")
 		})
@@ -80,7 +67,7 @@ func TestUserValidation(t *testing.T) {
 		{"PUT", "/api/users/1", `{"email":"invalid"}`, "email"},
 	} {
 		t.Run(tt.method+" "+tt.path+" "+tt.field, func(t *testing.T) {
-			rec := userRequest(router, tt.method, tt.path, "admin-token", tt.body)
+			rec := apiRequest(router, tt.method, tt.path, "admin-token", tt.body)
 			require.Equal(t, http.StatusUnprocessableEntity, rec.Code, rec.Body.String())
 			fields := assertAPIError(t, rec, "validation_failed")
 			require.Len(t, fields, 1)
@@ -88,7 +75,7 @@ func TestUserValidation(t *testing.T) {
 		})
 	}
 	for _, body := range []string{`{"id":2}`, `{"password_hash":"private"}`, `{"session_version":0}`} {
-		rec := userRequest(router, "PUT", "/api/users/1", "admin-token", body)
+		rec := apiRequest(router, "PUT", "/api/users/1", "admin-token", body)
 		require.Equal(t, http.StatusBadRequest, rec.Code)
 		assertAPIError(t, rec, "invalid_json")
 	}

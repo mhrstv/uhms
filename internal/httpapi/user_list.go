@@ -1,10 +1,7 @@
 package httpapi
 
 import (
-	"math"
 	"net/http"
-	"net/url"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -20,15 +17,12 @@ type userListResponse struct {
 }
 
 func parseUserFilter(raw string) (user.Filter, *fieldError) {
-	values, err := url.ParseQuery(raw)
-	if err != nil {
-		return user.Filter{}, &fieldError{Field: "query", Rule: "invalid"}
+	page, values, invalid := parseListQuery(raw)
+	if invalid != nil {
+		return user.Filter{}, invalid
 	}
-	filter := user.Filter{Page: 1, PageSize: 20}
+	filter := user.Filter{Page: page.Number, PageSize: page.Size}
 	for key, entries := range values {
-		if len(entries) != 1 {
-			return user.Filter{}, &fieldError{Field: key, Rule: "duplicate"}
-		}
 		value := strings.TrimSpace(entries[0])
 		switch key {
 		case "name", "email":
@@ -45,18 +39,6 @@ func parseUserFilter(raw string) (user.Filter, *fieldError) {
 				return user.Filter{}, &fieldError{Field: key, Rule: "oneof", Parameter: "user admin"}
 			}
 			filter.Role = value
-		case "page", "page_size":
-			n, err := strconv.Atoi(value)
-			if err != nil || n < 1 || n > math.MaxInt/100 {
-				return user.Filter{}, &fieldError{Field: key, Rule: "positive_integer"}
-			}
-			if key == "page" {
-				filter.Page = n
-			} else if n > 100 {
-				return user.Filter{}, &fieldError{Field: key, Rule: "max", Parameter: "100"}
-			} else {
-				filter.PageSize = n
-			}
 		default:
 			return user.Filter{}, &fieldError{Field: "query", Rule: "unknown_field"}
 		}

@@ -17,6 +17,7 @@ import (
 	"github.com/mhrstv/uhms/internal/auth"
 	"github.com/mhrstv/uhms/internal/database"
 	"github.com/mhrstv/uhms/internal/httpapi"
+	"github.com/mhrstv/uhms/internal/monitor"
 	"github.com/mhrstv/uhms/internal/user"
 )
 
@@ -102,6 +103,7 @@ func run(bootstrapAdmin string) error {
 		Handler: httpapi.NewRouter(httpapi.Dependencies{
 			PingDB:       db.PingContext,
 			Users:        users,
+			Monitors:     monitor.NewService(orm),
 			Login:        sessions.Login,
 			Authenticate: sessions.Authenticate,
 			Logout:       sessions.Logout,
