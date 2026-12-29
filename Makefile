@@ -23,6 +23,9 @@ migrate-down:
 	docker compose run --rm --build migrate down
 
 up:
+	@if [ -z "$$UHMS_JWT_SECRET" ] && ! grep -Eq '^[[:space:]]*(export[[:space:]]+)?UHMS_JWT_SECRET[[:space:]]*=' .env; then \
+		key=$$(openssl rand -hex 32) && printf '\nUHMS_JWT_SECRET=%s\n' "$$key" >> .env; \
+	fi
 	docker compose up -d --build --wait
 
 down:
