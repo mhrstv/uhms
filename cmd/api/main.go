@@ -16,6 +16,7 @@ import (
 
 	"github.com/mhrstv/uhms/internal/auth"
 	"github.com/mhrstv/uhms/internal/database"
+	"github.com/mhrstv/uhms/internal/healthcheck"
 	"github.com/mhrstv/uhms/internal/httpapi"
 	"github.com/mhrstv/uhms/internal/monitor"
 	"github.com/mhrstv/uhms/internal/user"
@@ -33,7 +34,7 @@ func main() {
 	bootstrapAdmin := flag.String("bootstrap-admin", "", "assign the first administrator by user ID and exit")
 	flag.Parse()
 	if *checkURL != "" {
-		if err := checkReady(*checkURL); err != nil {
+		if err := healthcheck.Check(*checkURL); err != nil {
 			slog.Error("readiness check failed", "error", err)
 			os.Exit(1)
 		}
@@ -43,21 +44,6 @@ func main() {
 		slog.Error("api stopped", "error", err)
 		os.Exit(1)
 	}
-}
-
-func checkReady(url string) error {
-	client := http.Client{Timeout: 3 * time.Second}
-	resp, err := client.Get(url)
-	if err != nil {
-		return err
-	}
-	if err := resp.Body.Close(); err != nil {
-		return err
-	}
-	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("unexpected readiness status %d", resp.StatusCode)
-	}
-	return nil
 }
 
 func run(bootstrapAdmin string) error {

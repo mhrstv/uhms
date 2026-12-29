@@ -1,4 +1,4 @@
-package main
+package healthcheck
 
 import (
 	"net/http"
@@ -14,7 +14,7 @@ func TestCheckReady(t *testing.T) {
 			}))
 			defer server.Close()
 
-			err := checkReady(server.URL)
+			err := Check(server.URL)
 			if (err == nil) != (status == http.StatusOK) {
 				t.Fatalf("status %d returned error %v", status, err)
 			}
