@@ -58,9 +58,9 @@ func TestOpenAPIErrorExamples(t *testing.T) {
 		Login: func(context.Context, string, string) (auth.Token, error) {
 			return auth.Token{}, auth.ErrInvalidCredentials
 		},
-		RegisterUser: func(context.Context, user.Registration) (user.User, error) {
+		Users: registrationStub{register: func(context.Context, user.Registration) (user.User, error) {
 			return user.User{}, user.ErrEmailTaken
-		},
+		}},
 	})
 	invalid := registration()
 	invalid["email"] = "invalid"

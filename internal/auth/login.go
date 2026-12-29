@@ -35,7 +35,8 @@ type Token struct {
 
 type claims struct {
 	jwt.RegisteredClaims
-	Role string `json:"role"`
+	Role    string `json:"role"`
+	Version uint64 `json:"ver,omitempty"`
 }
 
 func NewService(db *gorm.DB, cfg Config) (*Service, error) {
@@ -54,11 +55,12 @@ func NewService(db *gorm.DB, cfg Config) (*Service, error) {
 
 func (s *Service) Login(ctx context.Context, email, password string) (Token, error) {
 	var account struct {
-		ID           int64
-		Role         string
-		PasswordHash string
+		ID             int64
+		Role           string
+		PasswordHash   string
+		SessionVersion uint64
 	}
-	err := s.db.WithContext(ctx).Table("users").Select("id", "role", "password_hash").
+	err := s.db.WithContext(ctx).Table("users").Select("id", "role", "password_hash", "session_version").
 		Where("email = ?", email).Take(&account).Error
 	missing := errors.Is(err, gorm.ErrRecordNotFound)
 	if err != nil && !missing {
@@ -75,10 +77,10 @@ func (s *Service) Login(ctx context.Context, email, password string) (Token, err
 	if err != nil {
 		return Token{}, fmt.Errorf("verify password: %w", err)
 	}
-	return s.issue(account.ID, account.Role)
+	return s.issue(account.ID, account.Role, account.SessionVersion)
 }
 
-func (s *Service) issue(id int64, role string) (Token, error) {
+func (s *Service) issue(id int64, role string, version uint64) (Token, error) {
 	now := time.Now().UTC().Truncate(time.Second)
 	expires := now.Add(s.ttl)
 	token := jwt.NewWithClaims(jwt.SigningMethodHS256, claims{
@@ -88,7 +90,8 @@ func (s *Service) issue(id int64, role string) (Token, error) {
 			IssuedAt:  jwt.NewNumericDate(now),
 			ExpiresAt: jwt.NewNumericDate(expires),
 		},
-		Role: role,
+		Role:    role,
+		Version: version,
 	})
 	value, err := token.SignedString(s.key)
 	if err != nil {

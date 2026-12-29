@@ -14,14 +14,36 @@ import (
 func TestVerifySession(t *testing.T) {
 	service := Service{key: []byte(rand.Text() + rand.Text()), ttl: time.Hour}
 	for _, role := range []string{"user", "admin"} {
-		token, err := service.issue(42, role)
+		token, err := service.issue(42, role, 3)
 		require.NoError(t, err)
 		session, err := service.verify(token.Value)
 		require.NoError(t, err)
 		require.Equal(t, int64(42), session.UserID)
 		require.Equal(t, role, session.Role)
+		require.Equal(t, uint64(3), session.Version)
 		require.NotEmpty(t, session.TokenID)
 		require.Equal(t, token.ExpiresAt, session.ExpiresAt)
+	}
+}
+
+func TestSessionPermissions(t *testing.T) {
+	for _, tt := range []struct {
+		name              string
+		session           Session
+		admin, own, other bool
+	}{
+		{"anonymous", Session{}, false, false, false},
+		{"user", Session{UserID: 1, Role: "user"}, false, true, false},
+		{"admin", Session{UserID: 1, Role: "admin"}, true, true, true},
+		{"unknown role", Session{UserID: 1, Role: "unknown"}, false, false, false},
+		{"invalid admin", Session{Role: "admin"}, false, false, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.admin, tt.session.IsAdmin())
+			require.Equal(t, tt.own, tt.session.CanManage(1))
+			require.Equal(t, tt.other, tt.session.CanManage(2))
+			require.False(t, tt.session.CanManage(0))
+		})
 	}
 }
 

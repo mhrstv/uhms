@@ -16,6 +16,15 @@ import (
 	"github.com/mhrstv/uhms/internal/user"
 )
 
+type registrationStub struct {
+	httpapi.UserService
+	register func(context.Context, user.Registration) (user.User, error)
+}
+
+func (s registrationStub) Register(ctx context.Context, input user.Registration) (user.User, error) {
+	return s.register(ctx, input)
+}
+
 func registration() map[string]any {
 	return map[string]any{
 		"email": " Ada@Example.org ", "first_name": " Ada ", "last_name": " Lovelace ", "password": " correct horse ",
@@ -41,7 +50,7 @@ func postRegistration(router http.Handler, body string) *httptest.ResponseRecord
 func TestRegister(t *testing.T) {
 	now := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 	router := httpapi.NewRouter(httpapi.Dependencies{
-		RegisterUser: func(_ context.Context, in user.Registration) (user.User, error) {
+		Users: registrationStub{register: func(_ context.Context, in user.Registration) (user.User, error) {
 			require.Equal(t, user.Registration{
 				Email: "ada@example.org", FirstName: "Ada", LastName: "Lovelace", Password: " correct horse ",
 			}, in)
@@ -49,7 +58,7 @@ func TestRegister(t *testing.T) {
 				ID: 42, Email: in.Email, FirstName: in.FirstName, LastName: in.LastName,
 				Role: "user", CreatedAt: now, UpdatedAt: now,
 			}, nil
-		},
+		}},
 	})
 	rec := postRegistration(router, jsonString(t, registration()))
 	require.Equal(t, http.StatusCreated, rec.Code)
@@ -67,10 +76,10 @@ func TestRegister(t *testing.T) {
 
 func TestRegisterValidation(t *testing.T) {
 	router := httpapi.NewRouter(httpapi.Dependencies{
-		RegisterUser: func(context.Context, user.Registration) (user.User, error) {
+		Users: registrationStub{register: func(context.Context, user.Registration) (user.User, error) {
 			t.Fatal("invalid request reached the registration service")
 			return user.User{}, nil
-		},
+		}},
 	})
 	for field, value := range map[string]any{"role": "admin", "id": 1, "password_hash": "hash"} {
 		input := registration()
@@ -117,9 +126,9 @@ func TestRegisterErrors(t *testing.T) {
 	} {
 		t.Run(tt.code, func(t *testing.T) {
 			router := httpapi.NewRouter(httpapi.Dependencies{
-				RegisterUser: func(context.Context, user.Registration) (user.User, error) {
+				Users: registrationStub{register: func(context.Context, user.Registration) (user.User, error) {
 					return user.User{}, tt.err
-				},
+				}},
 			})
 			rec := postRegistration(router, jsonString(t, registration()))
 			require.Equal(t, tt.status, rec.Code)

@@ -14,6 +14,25 @@ import (
 
 type sessionKey struct{}
 
+func currentSession(r *http.Request) auth.Session {
+	session, _ := r.Context().Value(sessionKey{}).(auth.Session)
+	return session
+}
+
+func requireAdmin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !currentSession(r).IsAdmin() {
+			forbidden(w, r)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func forbidden(w http.ResponseWriter, r *http.Request) {
+	writeError(w, r, http.StatusForbidden, "forbidden", "You do not have permission to perform this action.")
+}
+
 func bearerToken(header http.Header) (string, bool) {
 	values := header.Values("Authorization")
 	if len(values) != 1 {

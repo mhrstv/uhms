@@ -14,9 +14,18 @@ import (
 	"github.com/mhrstv/uhms/internal/user"
 )
 
+type UserService interface {
+	Register(context.Context, user.Registration) (user.User, error)
+	Create(context.Context, auth.Session, user.Registration, string) (user.User, error)
+	List(context.Context, auth.Session, user.Filter) ([]user.User, int64, error)
+	Get(context.Context, auth.Session, int64) (user.User, error)
+	Update(context.Context, auth.Session, int64, user.Update) (user.User, error)
+	Delete(context.Context, auth.Session, int64) error
+}
+
 type Dependencies struct {
 	PingDB       func(context.Context) error
-	RegisterUser func(context.Context, user.Registration) (user.User, error)
+	Users        UserService
 	Login        func(context.Context, string, string) (auth.Token, error)
 	Authenticate func(context.Context, string) (auth.Session, error)
 	Logout       func(context.Context, auth.Session) error
@@ -35,6 +44,11 @@ func NewRouter(deps Dependencies) *chi.Mux {
 	r.Group(func(r chi.Router) {
 		r.Use(deps.requireAuth)
 		r.Post("/api/logout", deps.logout)
+		r.With(requireAdmin).Get("/api/users", deps.listUsers)
+		r.With(requireAdmin).Post("/api/users", JSONHandler(deps.createUser))
+		r.Get("/api/users/{userId}", deps.getUser)
+		r.Put("/api/users/{userId}", JSONHandler(deps.updateUser))
+		r.Delete("/api/users/{userId}", deps.deleteUser)
 	})
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)

@@ -13,12 +13,27 @@ import (
 )
 
 var ErrInvalidToken = errors.New("invalid bearer token")
+var ErrForbidden = errors.New("access denied")
+
+const (
+	RoleUser  = "user"
+	RoleAdmin = "admin"
+)
 
 type Session struct {
 	UserID    int64
 	Role      string
 	TokenID   string
 	ExpiresAt time.Time
+	Version   uint64
+}
+
+func (s Session) IsAdmin() bool {
+	return s.UserID > 0 && s.Role == RoleAdmin
+}
+
+func (s Session) CanManage(ownerID int64) bool {
+	return ownerID > 0 && (s.IsAdmin() || (s.Role == RoleUser && s.UserID == ownerID))
 }
 
 func (s *Service) verify(raw string) (Session, error) {
@@ -34,7 +49,7 @@ func (s *Service) verify(raw string) (Session, error) {
 	if err != nil || id <= 0 || strconv.FormatInt(id, 10) != payload.Subject {
 		return Session{}, ErrInvalidToken
 	}
-	if payload.Role != "user" && payload.Role != "admin" {
+	if payload.Role != RoleUser && payload.Role != RoleAdmin {
 		return Session{}, ErrInvalidToken
 	}
 	if len(payload.ID) == 0 || len(payload.ID) > 64 {
@@ -50,6 +65,7 @@ func (s *Service) verify(raw string) (Session, error) {
 		Role:      payload.Role,
 		TokenID:   payload.ID,
 		ExpiresAt: payload.ExpiresAt.UTC(),
+		Version:   payload.Version,
 	}, nil
 }
 
@@ -58,13 +74,17 @@ func (s *Service) Authenticate(ctx context.Context, raw string) (Session, error)
 	if err != nil {
 		return Session{}, err
 	}
-	var revoked bool
-	err = s.db.WithContext(ctx).Raw("SELECT EXISTS (SELECT 1 FROM revoked_tokens WHERE jti = ?)", session.TokenID).
-		Scan(&revoked).Error
+	var active bool
+	err = s.db.WithContext(ctx).Raw(`
+		SELECT EXISTS (
+			SELECT 1 FROM users
+			WHERE id = ? AND role = ? AND session_version = ?
+			AND NOT EXISTS (SELECT 1 FROM revoked_tokens WHERE jti = ?)
+		)`, session.UserID, session.Role, session.Version, session.TokenID).Scan(&active).Error
 	if err != nil {
-		return Session{}, fmt.Errorf("check token revocation: %w", err)
+		return Session{}, fmt.Errorf("check session: %w", err)
 	}
-	if revoked {
+	if !active {
 		return Session{}, ErrInvalidToken
 	}
 	return session, nil
