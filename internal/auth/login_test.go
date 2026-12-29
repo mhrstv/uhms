@@ -36,7 +36,7 @@ func TestIssue(t *testing.T) {
 	key := func(*jwt.Token) (any, error) { return []byte(cfg.Secret), nil }
 	var lastID string
 	for range 2 {
-		token, err := service.issue(42, "admin")
+		token, err := service.issue(42, "admin", 0)
 		require.NoError(t, err)
 		var payload claims
 		parsed, err := jwt.ParseWithClaims(token.Value, &payload, key,

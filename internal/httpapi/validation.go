@@ -73,9 +73,13 @@ func JSONHandler[T any](next func(http.ResponseWriter, *http.Request, T)) http.H
 				path := strings.TrimPrefix(violation.Namespace(), reflect.TypeFor[T]().Name()+".")
 				fields = append(fields, fieldError{Field: path, Rule: violation.Tag(), Parameter: violation.Param()})
 			}
-			writeError(w, r, http.StatusUnprocessableEntity, "validation_failed", "One or more fields are invalid.", fields...)
+			validationError(w, r, fields...)
 			return
 		}
 		next(w, r, *input)
 	}
+}
+
+func validationError(w http.ResponseWriter, r *http.Request, fields ...fieldError) {
+	writeError(w, r, http.StatusUnprocessableEntity, "validation_failed", "One or more fields are invalid.", fields...)
 }

@@ -1,4 +1,4 @@
-.PHONY: check integration up down migrate-up migrate-down
+.PHONY: check integration up down migrate-up migrate-down bootstrap-admin
 
 check:
 	@test -z "$$(gofmt -l cmd internal migrations)" || { gofmt -l cmd internal migrations; exit 1; }
@@ -30,3 +30,6 @@ up:
 
 down:
 	docker compose down
+
+bootstrap-admin:
+	@docker compose exec -T api /usr/local/bin/api -bootstrap-admin "$${USER_ID:?Set USER_ID to an existing account ID}"

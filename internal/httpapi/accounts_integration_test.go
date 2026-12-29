@@ -40,7 +40,7 @@ func migratedDatabase(t *testing.T) *gorm.DB {
 
 func TestRegisterMySQL(t *testing.T) {
 	db := migratedDatabase(t)
-	router := httpapi.NewRouter(httpapi.Dependencies{RegisterUser: user.NewService(db).Register})
+	router := httpapi.NewRouter(httpapi.Dependencies{Users: user.NewService(db)})
 	password := " " + strings.Repeat("é", 35) + " "
 	input := registration()
 	input["password"] = password
@@ -94,8 +94,8 @@ func TestLoginMySQL(t *testing.T) {
 	sessions, err := auth.NewService(db, cfg)
 	require.NoError(t, err)
 	router := httpapi.NewRouter(httpapi.Dependencies{
-		RegisterUser: user.NewService(db).Register,
-		Login:        sessions.Login,
+		Users: user.NewService(db),
+		Login: sessions.Login,
 	})
 	created := postRegistration(router, jsonString(t, registration()))
 	require.Equal(t, http.StatusCreated, created.Code)
@@ -142,7 +142,7 @@ func TestLogoutMySQL(t *testing.T) {
 	sessions, err := auth.NewService(db, cfg)
 	require.NoError(t, err)
 	router := httpapi.NewRouter(httpapi.Dependencies{
-		RegisterUser: user.NewService(db).Register,
+		Users:        user.NewService(db),
 		Login:        sessions.Login,
 		Authenticate: sessions.Authenticate,
 		Logout:       sessions.Logout,
@@ -196,4 +196,118 @@ func TestLogoutMySQL(t *testing.T) {
 	require.Equal(t, http.StatusUnauthorized, rec.Code)
 	assertAPIError(t, rec, "unauthorized")
 	require.Equal(t, http.StatusNoContent, postLogout(router, "Bearer "+second).Code)
+}
+
+func TestUserProfilesMySQL(t *testing.T) {
+	db := migratedDatabase(t)
+	ctx := t.Context()
+	users := user.NewService(db)
+	sessions, err := auth.NewService(db, auth.Config{Secret: rand.Text() + rand.Text(), TTL: time.Hour})
+	require.NoError(t, err)
+	router := httpapi.NewRouter(httpapi.Dependencies{Users: users, Authenticate: sessions.Authenticate})
+	doc := loadOpenAPI(t, router)
+	request := func(token, method, path, body string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		rec := userRequest(router, method, path, token, body)
+		require.Equal(t, status, rec.Code, rec.Body.String())
+		require.NotContains(t, rec.Body.String(), "password_hash")
+		require.NotContains(t, rec.Body.String(), "session_version")
+		require.NotContains(t, rec.Body.String(), "secret pass")
+		if status == http.StatusNoContent {
+			require.Empty(t, rec.Body.String())
+		} else if status < 300 {
+			path, _, _ = strings.Cut(path, "?")
+			if strings.HasPrefix(path, "/api/users/") {
+				path = "/api/users/{userId}"
+			}
+			response := doc.Paths.Value(path).GetOperation(method).Responses.Status(status)
+			var data any
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &data))
+			require.NoError(t, response.Value.Content.Get("application/json").Schema.Value.VisitJSON(data))
+		}
+		return rec
+	}
+	login := func(email, password string) string {
+		t.Helper()
+		token, err := sessions.Login(ctx, email, password)
+		require.NoError(t, err)
+		return token.Value
+	}
+	const password = "secret pass"
+	owner, err := users.Register(ctx, user.Registration{
+		Email: "owner@example.org", FirstName: "Ada", LastName: "Lovelace", Password: password,
+	})
+	require.NoError(t, err)
+	admin, err := users.Register(ctx, user.Registration{
+		Email: "admin@example.org", FirstName: "Alan", LastName: "Turing", Password: password,
+	})
+	require.NoError(t, err)
+	require.ErrorIs(t, users.BootstrapAdmin(ctx, 99999), user.ErrNotFound)
+	require.NoError(t, users.BootstrapAdmin(ctx, admin.ID))
+	require.Error(t, users.BootstrapAdmin(ctx, owner.ID))
+	ownerPath := "/api/users/" + strconv.FormatInt(owner.ID, 10)
+	ownerToken := login(owner.Email, password)
+	adminToken := login(admin.Email, password)
+	request(ownerToken, "GET", ownerPath, "", 200)
+	rec := request(ownerToken, "PUT", ownerPath, `{"first_name":" Augusta Ada "}`, 200)
+	require.Contains(t, rec.Body.String(), `"first_name":"Augusta Ada"`)
+	require.Contains(t, rec.Body.String(), `"last_name":"Lovelace"`)
+	request(ownerToken, "GET", ownerPath, "", 200)
+	request(ownerToken, "PUT", ownerPath, `{"role":"admin"}`, 403)
+	request(ownerToken, "PUT", ownerPath, `{"password":"new secret pass"}`, 403)
+	request(ownerToken, "PUT", ownerPath, `{"email":"new@example.org","current_password":"wrong"}`, 403)
+	rec = request(ownerToken, "PUT", ownerPath, `{"email":"ADMIN@example.org","first_name":"Unwanted","current_password":"secret pass"}`, 409)
+	assertAPIError(t, rec, "email_taken")
+	rec = request(adminToken, "GET", ownerPath, "", 200)
+	require.Contains(t, rec.Body.String(), "Augusta Ada")
+
+	secondToken := login(owner.Email, password)
+	request(ownerToken, "PUT", ownerPath, `{"email":" New@Example.org ","password":"new secret pass","current_password":"secret pass"}`, 200)
+	request(ownerToken, "GET", ownerPath, "", 401)
+	request(secondToken, "GET", ownerPath, "", 401)
+	_, err = sessions.Login(ctx, "new@example.org", password)
+	require.ErrorIs(t, err, auth.ErrInvalidCredentials)
+	ownerToken = login("new@example.org", "new secret pass")
+	request(ownerToken, "GET", ownerPath, "", 200)
+	request(adminToken, "PUT", ownerPath, `{"role":"admin"}`, 200)
+	request(ownerToken, "GET", "/api/users", "", 401)
+	promoted := login("new@example.org", "new secret pass")
+	request(promoted, "GET", "/api/users", "", 200)
+	request(adminToken, "PUT", ownerPath, `{"role":"user"}`, 200)
+	request(promoted, "GET", "/api/users", "", 401)
+	request(adminToken, "PUT", ownerPath, `{"role":"admin"}`, 200)
+	request(promoted, "GET", "/api/users", "", 401)
+	request(adminToken, "PUT", ownerPath, `{"role":"user","password":"reset secret pass"}`, 200)
+	ownerToken = login("new@example.org", "reset secret pass")
+	request(ownerToken, "GET", "/api/users", "", 403)
+
+	create := `{"email":"Another@Example.org","first_name":"Ada","last_name":"Byron","password":"secret pass","role":"admin"}`
+	rec = request(adminToken, "POST", "/api/users", create, 201)
+	var created struct {
+		ID   int64  `json:"id"`
+		Role string `json:"role"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &created))
+	require.Equal(t, "admin", created.Role)
+	request(adminToken, "POST", "/api/users", create, 409)
+	rec = request(adminToken, "GET", "/api/users?name=ada&email=EXAMPLE&role=user", "", 200)
+	require.Contains(t, rec.Body.String(), `"total":1`)
+	require.Contains(t, rec.Body.String(), "new@example.org")
+	rec = request(adminToken, "GET", "/api/users?role=admin&page=2&page_size=1", "", 200)
+	require.Contains(t, rec.Body.String(), `"total":2`)
+	require.Contains(t, rec.Body.String(), "another@example.org")
+	require.NotContains(t, rec.Body.String(), "admin@example.org")
+	rec = request(adminToken, "GET", "/api/users?name=%25", "", 200)
+	require.JSONEq(t, `{"users":[],"total":0,"page":1,"page_size":20}`, rec.Body.String())
+
+	path := "/api/users/" + strconv.FormatInt(created.ID, 10)
+	another := login("another@example.org", password)
+	request(adminToken, "DELETE", path, "", 204)
+	request(another, "GET", "/api/users", "", 401)
+	request(adminToken, "GET", path, "", 404)
+	request(adminToken, "PUT", path, `{"first_name":"Ada"}`, 404)
+	request(adminToken, "DELETE", path, "", 404)
+	request(ownerToken, "DELETE", ownerPath, "", 204)
+	request(ownerToken, "GET", ownerPath, "", 401)
+	request(adminToken, "GET", ownerPath, "", 404)
 }

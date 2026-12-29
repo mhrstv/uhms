@@ -1,13 +1,9 @@
 package httpapi
 
 import (
-	"errors"
-	"log/slog"
 	"net/http"
 	"strings"
 	"time"
-
-	"github.com/go-chi/chi/v5/middleware"
 
 	"github.com/mhrstv/uhms/internal/user"
 )
@@ -36,14 +32,9 @@ type userResponse struct {
 }
 
 func (deps Dependencies) register(w http.ResponseWriter, r *http.Request, input registerRequest) {
-	created, err := deps.RegisterUser(r.Context(), user.Registration(input))
-	if errors.Is(err, user.ErrEmailTaken) {
-		writeError(w, r, http.StatusConflict, "email_taken", "This email address is already registered.")
-		return
-	}
+	created, err := deps.Users.Register(r.Context(), user.Registration(input))
 	if err != nil {
-		slog.ErrorContext(r.Context(), "registration failed", "request_id", middleware.GetReqID(r.Context()), "error", err)
-		writeError(w, r, http.StatusInternalServerError, "internal_error", "An unexpected error occurred.")
+		userError(w, r, err)
 		return
 	}
 	writeJSON(w, r, http.StatusCreated, userResponse(created))

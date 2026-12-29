@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 
@@ -28,6 +29,7 @@ type config struct {
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 	checkURL := flag.String("check-ready", "", "probe the API readiness URL and exit")
+	bootstrapAdmin := flag.String("bootstrap-admin", "", "assign the first administrator by user ID and exit")
 	flag.Parse()
 	if *checkURL != "" {
 		if err := checkReady(*checkURL); err != nil {
@@ -36,7 +38,7 @@ func main() {
 		}
 		return
 	}
-	if err := run(); err != nil {
+	if err := run(*bootstrapAdmin); err != nil {
 		slog.Error("api stopped", "error", err)
 		os.Exit(1)
 	}
@@ -57,7 +59,7 @@ func checkReady(url string) error {
 	return nil
 }
 
-func run() error {
+func run(bootstrapAdmin string) error {
 	cfg, err := env.ParseAs[config]()
 	if err != nil {
 		return err
@@ -80,6 +82,17 @@ func run() error {
 	}()
 
 	users := user.NewService(orm)
+	if bootstrapAdmin != "" {
+		id, err := strconv.ParseInt(bootstrapAdmin, 10, 64)
+		if err != nil || id < 1 {
+			return fmt.Errorf("invalid administrator ID %q", bootstrapAdmin)
+		}
+		if err := users.BootstrapAdmin(ctx, id); err != nil {
+			return fmt.Errorf("bootstrap administrator: %w", err)
+		}
+		slog.Info("assigned first administrator", "user_id", id)
+		return nil
+	}
 	sessions, err := auth.NewService(orm, cfg.Auth)
 	if err != nil {
 		return err
@@ -88,7 +101,7 @@ func run() error {
 		Addr: cfg.HTTPAddr,
 		Handler: httpapi.NewRouter(httpapi.Dependencies{
 			PingDB:       db.PingContext,
-			RegisterUser: users.Register,
+			Users:        users,
 			Login:        sessions.Login,
 			Authenticate: sessions.Authenticate,
 			Logout:       sessions.Logout,

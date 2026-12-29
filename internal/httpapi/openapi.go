@@ -42,7 +42,10 @@ info:
     | 400 | invalid_json | The JSON object does not match the expected structure. |
     | 401 | invalid_credentials | The email or password is incorrect. |
     | 401 | unauthorized | A valid bearer token is required. |
+    | 403 | forbidden | The account does not have permission for this action. |
+    | 403 | invalid_current_password | Confirm a sensitive change with the current password. |
     | 404 | not_found | No endpoint matches the path. |
+    | 404 | user_not_found | The requested user does not exist. |
     | 405 | method_not_allowed | Check the Allow response header for supported methods. |
     | 409 | email_taken | This email address is already registered. |
     | 413 | payload_too_large | The body exceeds 1 MiB. |
@@ -78,16 +81,7 @@ paths:
         '400':
           $ref: '#/components/responses/InvalidJSON'
         '409':
-          description: This email address is already registered.
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/ErrorResponse'
-              example:
-                error:
-                  code: email_taken
-                  message: This email address is already registered.
-                  request_id: request-123
+          $ref: '#/components/responses/EmailTaken'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
         '415':
@@ -178,6 +172,160 @@ paths:
           $ref: '#/components/responses/Unauthorized'
         '500':
           $ref: '#/components/responses/InternalError'
+  /api/users:
+    get:
+      operationId: listUsers
+      tags: [Users]
+      summary: List users as an administrator
+      description: Results are ordered by ID. Name and email match case-insensitive substrings. Filters are combined.
+      security:
+        - bearerAuth: []
+      parameters:
+        - in: query
+          name: name
+          schema: {type: string, maxLength: 255}
+          description: Search the full name.
+        - in: query
+          name: email
+          schema: {type: string, maxLength: 255}
+        - in: query
+          name: role
+          schema:
+            $ref: '#/components/schemas/Role'
+        - in: query
+          name: page
+          schema: {type: integer, minimum: 1, default: 1}
+        - in: query
+          name: page_size
+          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+      responses:
+        '200':
+          description: A page of matching users and the total matching count.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      operationId: createUser
+      tags: [Users]
+      summary: Create an account with a role as an administrator
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateUserRequest'
+      responses:
+        '201':
+          $ref: '#/components/responses/UserProfile'
+        '400':
+          $ref: '#/components/responses/InvalidJSON'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '409':
+          $ref: '#/components/responses/EmailTaken'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/users/{userId}:
+    parameters:
+      - name: userId
+        in: path
+        required: true
+        schema: {type: integer, format: int64, minimum: 1}
+    get:
+      operationId: getUser
+      tags: [Users]
+      summary: View your own profile or any profile as an administrator
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          $ref: '#/components/responses/UserProfile'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/UserNotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    put:
+      operationId: updateUser
+      tags: [Users]
+      summary: Update your own profile or any profile as an administrator
+      description: |
+        Supply at least one field to change. Omitted fields keep their values.
+        Only administrators can assign roles. Changing your own email or password
+        requires current_password. An administrator can reset another user's credentials.
+        Changing email, password or role ends all sessions for the affected user.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/UserProfile'
+        '400':
+          $ref: '#/components/responses/InvalidJSON'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/UserNotFound'
+        '409':
+          $ref: '#/components/responses/EmailTaken'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    delete:
+      operationId: deleteUser
+      tags: [Users]
+      summary: Delete your own account or any account as an administrator
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: The account was deleted and its sessions are invalid.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/UserNotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /healthz:
     get:
       operationId: checkLiveness
@@ -252,33 +400,92 @@ components:
       scheme: bearer
       bearerFormat: JWT
   schemas:
+    Email:
+      type: string
+      format: email
+      maxLength: 255
+      example: ada@example.org
+    FirstName:
+      type: string
+      minLength: 1
+      maxLength: 100
+      example: Ada
+    LastName:
+      type: string
+      minLength: 1
+      maxLength: 100
+      example: Lovelace
+    NewPassword:
+      type: string
+      format: password
+      writeOnly: true
+      minLength: 8
+      maxLength: 72
+      description: At least 8 characters and at most 72 UTF-8 bytes. Cannot consist entirely of whitespace.
+    Role:
+      type: string
+      enum: [user, admin]
     RegisterRequest:
       type: object
       additionalProperties: false
       required: [email, first_name, last_name, password]
       properties:
         email:
-          type: string
-          format: email
-          maxLength: 255
-          example: ada@example.org
+          $ref: '#/components/schemas/Email'
         first_name:
-          type: string
-          minLength: 1
-          maxLength: 100
-          example: Ada
+          $ref: '#/components/schemas/FirstName'
         last_name:
-          type: string
-          minLength: 1
-          maxLength: 100
-          example: Lovelace
+          $ref: '#/components/schemas/LastName'
         password:
+          $ref: '#/components/schemas/NewPassword'
+    CreateUserRequest:
+      type: object
+      additionalProperties: false
+      required: [email, first_name, last_name, password, role]
+      properties:
+        email:
+          $ref: '#/components/schemas/Email'
+        first_name:
+          $ref: '#/components/schemas/FirstName'
+        last_name:
+          $ref: '#/components/schemas/LastName'
+        password:
+          $ref: '#/components/schemas/NewPassword'
+        role:
+          $ref: '#/components/schemas/Role'
+    UpdateUserRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        email:
+          $ref: '#/components/schemas/Email'
+        first_name:
+          $ref: '#/components/schemas/FirstName'
+        last_name:
+          $ref: '#/components/schemas/LastName'
+        password:
+          $ref: '#/components/schemas/NewPassword'
+        current_password:
           type: string
           format: password
           writeOnly: true
-          minLength: 8
           maxLength: 72
-          description: At least 8 characters and at most 72 UTF-8 bytes. Cannot consist entirely of whitespace.
+          description: Confirm your own email or password change with your current password.
+        role:
+          $ref: '#/components/schemas/Role'
+    UserList:
+      type: object
+      additionalProperties: false
+      required: [users, page, page_size, total]
+      properties:
+        users:
+          type: array
+          items:
+            $ref: '#/components/schemas/User'
+        page: {type: integer, minimum: 1}
+        page_size: {type: integer, minimum: 1, maximum: 100}
+        total: {type: integer, format: int64, minimum: 0}
     LoginRequest:
       type: object
       additionalProperties: false
@@ -325,8 +532,7 @@ components:
         last_name:
           type: string
         role:
-          type: string
-          enum: [user, admin]
+          $ref: '#/components/schemas/Role'
         created_at:
           type: string
           format: date-time
@@ -372,6 +578,45 @@ components:
           type: string
           description: The rule's constraint, such as a minimum length.
   responses:
+    UserProfile:
+      description: The user profile.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/User'
+    Forbidden:
+      description: Access is denied or the current password is missing or incorrect.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: forbidden
+              message: You do not have permission to perform this action.
+              request_id: request-123
+    UserNotFound:
+      description: The requested user does not exist.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: user_not_found
+              message: The requested user does not exist.
+              request_id: request-123
+    EmailTaken:
+      description: This email address is already registered.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: email_taken
+              message: This email address is already registered.
+              request_id: request-123
     Unauthorized:
       description: The bearer token is missing, invalid, expired or revoked.
       headers:

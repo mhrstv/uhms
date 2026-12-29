@@ -8,6 +8,8 @@ import (
 
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
+
+	"github.com/mhrstv/uhms/internal/auth"
 )
 
 var ErrEmailTaken = errors.New("email already registered")
@@ -43,6 +45,17 @@ func NewService(db *gorm.DB) *Service {
 }
 
 func (s *Service) Register(ctx context.Context, input Registration) (User, error) {
+	return s.create(ctx, input, auth.RoleUser)
+}
+
+func (s *Service) Create(ctx context.Context, actor auth.Session, input Registration, role string) (User, error) {
+	if !actor.IsAdmin() {
+		return User{}, auth.ErrForbidden
+	}
+	return s.create(ctx, input, role)
+}
+
+func (s *Service) create(ctx context.Context, input Registration, role string) (User, error) {
 	hash, err := bcrypt.GenerateFromPassword([]byte(input.Password), bcrypt.DefaultCost)
 	if err != nil {
 		return User{}, fmt.Errorf("hash password: %w", err)
@@ -53,7 +66,7 @@ func (s *Service) Register(ctx context.Context, input Registration) (User, error
 			Email:     input.Email,
 			FirstName: input.FirstName,
 			LastName:  input.LastName,
-			Role:      "user",
+			Role:      role,
 		},
 		PasswordHash: string(hash),
 	}
