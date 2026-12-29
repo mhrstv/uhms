@@ -30,7 +30,8 @@ jobs:
           curl -fsS http://127.0.0.1:8080/healthz
           curl -fsS http://127.0.0.1:8080/readyz
           curl -fsS http://127.0.0.1:8080/metrics | grep '^go_goroutines '
+          docker compose exec -T checker /usr/local/bin/checker -check-ready http://127.0.0.1:8081/readyz
       - if: failure()
-        run: docker compose logs api
+        run: docker compose logs api checker
       - if: always()
         run: docker compose down -v
