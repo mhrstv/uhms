@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/go-playground/validator/v10"
 	"github.com/go-playground/validator/v10/non-standard/validators"
 )
@@ -20,6 +21,16 @@ var validate = newValidator()
 
 func normalizeEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
+}
+
+func resourceID(w http.ResponseWriter, r *http.Request, name string) (int64, bool) {
+	raw := chi.URLParam(r, name)
+	id, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || id <= 0 || strconv.FormatInt(id, 10) != raw {
+		validationError(w, r, fieldError{Field: name, Rule: "positive_integer"})
+		return 0, false
+	}
+	return id, true
 }
 
 func newValidator() *validator.Validate {

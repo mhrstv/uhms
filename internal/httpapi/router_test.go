@@ -14,6 +14,17 @@ import (
 	"github.com/mhrstv/uhms/internal/httpapi"
 )
 
+func apiRequest(router http.Handler, method, path, token, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	return rec
+}
+
 type validationField struct {
 	Field     string `json:"field"`
 	Rule      string `json:"rule"`

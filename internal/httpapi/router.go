@@ -11,6 +11,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/mhrstv/uhms/internal/auth"
+	"github.com/mhrstv/uhms/internal/monitor"
 	"github.com/mhrstv/uhms/internal/user"
 )
 
@@ -23,9 +24,18 @@ type UserService interface {
 	Delete(context.Context, auth.Session, int64) error
 }
 
+type MonitorService interface {
+	Create(context.Context, auth.Session, monitor.Changes) (monitor.Monitor, error)
+	List(context.Context, auth.Session, int, int) ([]monitor.Monitor, int64, error)
+	Get(context.Context, auth.Session, int64) (monitor.Monitor, error)
+	Update(context.Context, auth.Session, int64, monitor.Changes) (monitor.Monitor, error)
+	Delete(context.Context, auth.Session, int64) error
+}
+
 type Dependencies struct {
 	PingDB       func(context.Context) error
 	Users        UserService
+	Monitors     MonitorService
 	Login        func(context.Context, string, string) (auth.Token, error)
 	Authenticate func(context.Context, string) (auth.Session, error)
 	Logout       func(context.Context, auth.Session) error
@@ -49,6 +59,11 @@ func NewRouter(deps Dependencies) *chi.Mux {
 		r.Get("/api/users/{userId}", deps.getUser)
 		r.Put("/api/users/{userId}", JSONHandler(deps.updateUser))
 		r.Delete("/api/users/{userId}", deps.deleteUser)
+		r.Get("/api/monitors", deps.listMonitors)
+		r.Post("/api/monitors", JSONHandler(deps.createMonitor))
+		r.Get("/api/monitors/{monitorId}", deps.getMonitor)
+		r.Put("/api/monitors/{monitorId}", JSONHandler(deps.updateMonitor))
+		r.Delete("/api/monitors/{monitorId}", deps.deleteMonitor)
 	})
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)

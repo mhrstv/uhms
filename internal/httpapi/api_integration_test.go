@@ -20,6 +20,7 @@ import (
 
 	"github.com/mhrstv/uhms/internal/auth"
 	"github.com/mhrstv/uhms/internal/httpapi"
+	"github.com/mhrstv/uhms/internal/monitor"
 	"github.com/mhrstv/uhms/internal/testmysql"
 	"github.com/mhrstv/uhms/internal/user"
 	"github.com/mhrstv/uhms/migrations"
@@ -208,7 +209,7 @@ func TestUserProfilesMySQL(t *testing.T) {
 	doc := loadOpenAPI(t, router)
 	request := func(token, method, path, body string, status int) *httptest.ResponseRecorder {
 		t.Helper()
-		rec := userRequest(router, method, path, token, body)
+		rec := apiRequest(router, method, path, token, body)
 		require.Equal(t, status, rec.Code, rec.Body.String())
 		require.NotContains(t, rec.Body.String(), "password_hash")
 		require.NotContains(t, rec.Body.String(), "session_version")
@@ -310,4 +311,111 @@ func TestUserProfilesMySQL(t *testing.T) {
 	request(ownerToken, "DELETE", ownerPath, "", 204)
 	request(ownerToken, "GET", ownerPath, "", 401)
 	request(adminToken, "GET", ownerPath, "", 404)
+}
+
+func TestMonitorsMySQL(t *testing.T) {
+	db := migratedDatabase(t)
+	users := user.NewService(db)
+	sessions, err := auth.NewService(db, auth.Config{Secret: rand.Text() + rand.Text(), TTL: time.Hour})
+	require.NoError(t, err)
+	router := httpapi.NewRouter(httpapi.Dependencies{
+		Users: users, Monitors: monitor.NewService(db), Authenticate: sessions.Authenticate,
+	})
+	doc := loadOpenAPI(t, router)
+	account := func(email string, admin bool) (int64, string) {
+		t.Helper()
+		input := user.Registration{Email: email, FirstName: "Local", LastName: "Test", Password: rand.Text()}
+		created, err := users.Register(t.Context(), input)
+		require.NoError(t, err)
+		if admin {
+			require.NoError(t, users.BootstrapAdmin(t.Context(), created.ID))
+		}
+		token, err := sessions.Login(t.Context(), email, input.Password)
+		require.NoError(t, err)
+		return created.ID, token.Value
+	}
+	ownerID, owner := account("owner@example.org", false)
+	_, other := account("other@example.org", false)
+	_, admin := account("admin@example.org", true)
+	const collection = "/api/monitors"
+	request := func(token, method, path, body string, status int) map[string]any {
+		t.Helper()
+		rec := apiRequest(router, method, path, token, body)
+		require.Equal(t, status, rec.Code, rec.Body.String())
+		if status == http.StatusNoContent {
+			require.Empty(t, rec.Body.String())
+			return nil
+		}
+		path, _, _ = strings.Cut(path, "?")
+		if path != collection {
+			path = collection + "/{monitorId}"
+		}
+		response := doc.Paths.Value(path).GetOperation(method).Responses.Status(status)
+		var data map[string]any
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &data))
+		require.NoError(t, response.Value.Content.Get("application/json").Schema.Value.VisitJSON(data))
+		require.NotContains(t, rec.Body.String(), "locked_until")
+		return data
+	}
+	pathFor := func(data map[string]any) string {
+		return collection + "/" + strconv.FormatInt(int64(data["id"].(float64)), 10)
+	}
+	site := request(owner, "POST", collection, `{"name":" Site ","type":"HTTP","target":"https://example.org/health","is_public":true}`, 201)
+	require.Equal(t, float64(ownerID), site["owner_id"])
+	require.Equal(t, "Site", site["name"])
+	require.Equal(t, "GET", site["method"])
+	require.Equal(t, float64(200), site["expected_status"])
+	require.Equal(t, float64(60), site["interval_seconds"])
+	require.Equal(t, float64(5000), site["timeout_ms"])
+	require.Equal(t, "unknown", site["current_status"])
+	require.Equal(t, true, site["enabled"])
+	require.NotNil(t, site["next_check_at"])
+	path := pathFor(site)
+	require.Equal(t, site, request(owner, "GET", path, "", 200))
+	require.Equal(t, site, request(admin, "GET", path, "", 200))
+	request(other, "GET", path, "", 403)
+	request(other, "PUT", path, `{"name":"changed"}`, 403)
+	request(other, "DELETE", path, "", 403)
+	request(owner, "PUT", path, `{"type":"tcp"}`, 422)
+	require.Equal(t, site, request(owner, "GET", path, "", 200))
+
+	tcp := request(other, "POST", collection, `{"name":"DB","type":"tcp","target":"db.example.org:3306","interval_seconds":2,"enabled":false}`, 201)
+	require.NotContains(t, tcp, "method")
+	require.NotContains(t, tcp, "expected_status")
+	require.Equal(t, float64(2000), tcp["timeout_ms"])
+	require.Equal(t, false, tcp["is_public"])
+	require.Nil(t, tcp["next_check_at"])
+	require.Equal(t, tcp, request(other, "GET", pathFor(tcp), "", 200))
+	request(other, "PUT", pathFor(tcp), `{"method":"HEAD"}`, 422)
+	list := request(owner, "GET", collection, "", 200)
+	require.Equal(t, float64(1), list["total"])
+	require.Equal(t, []any{site}, list["monitors"])
+	list = request(admin, "GET", collection+"?page=2&page_size=1", "", 200)
+	require.Equal(t, float64(2), list["total"])
+	require.Equal(t, []any{tcp}, list["monitors"])
+
+	paused := request(owner, "PUT", path, `{"enabled":false,"is_public":false}`, 200)
+	require.Nil(t, paused["next_check_at"])
+	require.Equal(t, false, paused["enabled"])
+	require.Equal(t, false, paused["is_public"])
+	require.Equal(t, paused, request(owner, "GET", path, "", 200))
+	resumed := request(admin, "PUT", path, `{"enabled":true,"method":"head","expected_status":204,"timeout_ms":1500}`, 200)
+	require.Equal(t, "HEAD", resumed["method"])
+	require.Equal(t, float64(204), resumed["expected_status"])
+	require.Equal(t, float64(ownerID), resumed["owner_id"])
+	require.NotNil(t, resumed["next_check_at"])
+	require.Equal(t, resumed, request(owner, "GET", path, "", 200))
+	changed := request(owner, "PUT", path, `{"type":"tcp","target":"[::1]:8080"}`, 200)
+	require.NotContains(t, changed, "method")
+	require.NotContains(t, changed, "expected_status")
+	require.Equal(t, changed, request(owner, "GET", path, "", 200))
+	request(admin, "DELETE", path, "", 204)
+	request(owner, "GET", path, "", 404)
+	request(owner, "PUT", path, `{"enabled":false}`, 404)
+	request(owner, "DELETE", path, "", 404)
+	request(other, "DELETE", pathFor(tcp), "", 204)
+	owned := request(owner, "POST", collection, `{"name":"DB","type":"tcp","target":"db.example.org:3306"}`, 201)
+	require.Equal(t, 204, apiRequest(router, "DELETE", "/api/users/"+strconv.FormatInt(ownerID, 10), owner, "").Code)
+	request(admin, "GET", pathFor(owned), "", 404)
+	require.Empty(t, request(admin, "GET", collection, "", 200)["monitors"])
 }
