@@ -14,6 +14,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/require"
 
+	"github.com/mhrstv/uhms/internal/auth"
 	"github.com/mhrstv/uhms/internal/httpapi"
 	"github.com/mhrstv/uhms/internal/user"
 )
@@ -54,6 +55,9 @@ func TestOpenAPIRoutes(t *testing.T) {
 func TestOpenAPIErrorExamples(t *testing.T) {
 	router := httpapi.NewRouter(httpapi.Dependencies{
 		PingDB: func(context.Context) error { return errors.New("offline") },
+		Login: func(context.Context, string, string) (auth.Token, error) {
+			return auth.Token{}, auth.ErrInvalidCredentials
+		},
 		RegisterUser: func(context.Context, user.Registration) (user.User, error) {
 			return user.User{}, user.ErrEmailTaken
 		},
@@ -68,6 +72,7 @@ func TestOpenAPIErrorExamples(t *testing.T) {
 		component                     string
 	}{
 		{"POST", "/api/register", "application/json", "{", 400, ""},
+		{"POST", "/api/login", "application/json", credentials, 401, ""},
 		{"POST", "/api/register", "application/json", jsonString(t, registration()), 409, ""},
 		{"POST", "/api/register", "application/json", strings.Repeat(" ", 1<<20+1), 413, ""},
 		{"POST", "/api/register", "text/plain", "{}", 415, ""},

@@ -10,12 +10,14 @@ import (
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
+	"github.com/mhrstv/uhms/internal/auth"
 	"github.com/mhrstv/uhms/internal/user"
 )
 
 type Dependencies struct {
 	PingDB       func(context.Context) error
 	RegisterUser func(context.Context, user.Registration) (user.User, error)
+	Login        func(context.Context, string, string) (auth.Token, error)
 }
 
 func NewRouter(deps Dependencies) *chi.Mux {
@@ -27,6 +29,7 @@ func NewRouter(deps Dependencies) *chi.Mux {
 	r.MethodNotAllowed(methodNotAllowed(r))
 	registerOpenAPI(r)
 	r.Post("/api/register", JSONHandler(deps.register))
+	r.With(limitLogins).Post("/api/login", JSONHandler(deps.login))
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})

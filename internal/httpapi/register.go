@@ -20,7 +20,7 @@ type registerRequest struct {
 }
 
 func (req *registerRequest) normalize() {
-	req.Email = strings.ToLower(strings.TrimSpace(req.Email))
+	req.Email = normalizeEmail(req.Email)
 	req.FirstName = strings.TrimSpace(req.FirstName)
 	req.LastName = strings.TrimSpace(req.LastName)
 }

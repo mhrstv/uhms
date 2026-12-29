@@ -13,6 +13,7 @@ import (
 
 	"github.com/caarlos0/env/v11"
 
+	"github.com/mhrstv/uhms/internal/auth"
 	"github.com/mhrstv/uhms/internal/database"
 	"github.com/mhrstv/uhms/internal/httpapi"
 	"github.com/mhrstv/uhms/internal/user"
@@ -21,6 +22,7 @@ import (
 type config struct {
 	HTTPAddr string `env:"UHMS_HTTP_ADDR,notEmpty" envDefault:"127.0.0.1:8080"`
 	Database database.Config
+	Auth     auth.Config
 }
 
 func main() {
@@ -78,9 +80,17 @@ func run() error {
 	}()
 
 	users := user.NewService(orm)
+	sessions, err := auth.NewService(orm, cfg.Auth)
+	if err != nil {
+		return err
+	}
 	server := &http.Server{
-		Addr:              cfg.HTTPAddr,
-		Handler:           httpapi.NewRouter(httpapi.Dependencies{PingDB: db.PingContext, RegisterUser: users.Register}),
+		Addr: cfg.HTTPAddr,
+		Handler: httpapi.NewRouter(httpapi.Dependencies{
+			PingDB:       db.PingContext,
+			RegisterUser: users.Register,
+			Login:        sessions.Login,
+		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       time.Minute,
 	}

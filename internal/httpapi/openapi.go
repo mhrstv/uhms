@@ -40,12 +40,14 @@ info:
     | HTTP status | Error code | Meaning |
     | --- | --- | --- |
     | 400 | invalid_json | The JSON object does not match the expected structure. |
+    | 401 | invalid_credentials | The email or password is incorrect. |
     | 404 | not_found | No endpoint matches the path. |
     | 405 | method_not_allowed | Check the Allow response header for supported methods. |
     | 409 | email_taken | This email address is already registered. |
     | 413 | payload_too_large | The body exceeds 1 MiB. |
     | 415 | unsupported_media_type | Send UTF-8 JSON with the application/json media type. |
     | 422 | validation_failed | Check error.fields for the failed rules and JSON field paths. |
+    | 429 | rate_limited | Wait for the number of seconds in the Retry-After header. |
     | 500 | internal_error | The server encountered an unexpected error. |
     | 503 | database_unavailable | MySQL did not respond successfully. |
 servers:
@@ -91,6 +93,71 @@ paths:
           $ref: '#/components/responses/UnsupportedMediaType'
         '422':
           $ref: '#/components/responses/ValidationFailed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/login:
+    post:
+      operationId: login
+      tags: [Users]
+      summary: Sign in with email and password
+      description: |
+        Returns a signed JWT for use as a bearer token. The default lifetime is one hour.
+        Each API instance allows five immediate login attempts per IP address.
+        One attempt is restored every 12 seconds.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: The JWT and its expiration time.
+          headers:
+            Cache-Control:
+              schema:
+                type: string
+                enum: [no-store]
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/LoginResponse'
+        '400':
+          $ref: '#/components/responses/InvalidJSON'
+        '401':
+          description: The email or password is incorrect.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: invalid_credentials
+                  message: The email or password is incorrect.
+                  request_id: request-123
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '429':
+          description: Too many login attempts from this IP address.
+          headers:
+            Retry-After:
+              description: Seconds to wait before trying again.
+              schema:
+                type: integer
+                minimum: 1
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+              example:
+                error:
+                  code: rate_limited
+                  message: Too many login attempts. Try again later.
+                  request_id: request-123
         '500':
           $ref: '#/components/responses/InternalError'
   /healthz:
@@ -189,6 +256,35 @@ components:
           minLength: 8
           maxLength: 72
           description: At least 8 characters and at most 72 UTF-8 bytes. Cannot consist entirely of whitespace.
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          format: email
+          maxLength: 255
+          example: ada@example.org
+        password:
+          type: string
+          format: password
+          writeOnly: true
+          minLength: 1
+          maxLength: 72
+          description: At most 72 UTF-8 bytes. Whitespace is preserved.
+    LoginResponse:
+      type: object
+      additionalProperties: false
+      required: [token, expires_at]
+      properties:
+        token:
+          type: string
+          minLength: 1
+          description: Signed bearer JWT with the user ID, role, token ID, issue time and expiration.
+        expires_at:
+          type: string
+          format: date-time
     User:
       type: object
       additionalProperties: false
