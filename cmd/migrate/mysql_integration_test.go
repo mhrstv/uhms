@@ -13,7 +13,7 @@ import (
 	"github.com/mhrstv/uhms/migrations"
 )
 
-func TestUsersMigration(t *testing.T) {
+func TestAccountMigrations(t *testing.T) {
 	cfg, db := testmysql.Start(t)
 	t.Setenv("UHMS_DB_ADDR", cfg.Addr)
 	t.Setenv("MYSQL_DATABASE", cfg.Name)
@@ -27,11 +27,19 @@ func TestUsersMigration(t *testing.T) {
 	require.False(t, db.Migrator().HasTable("users"))
 	runner, err := migrations.New(cfg)
 	require.NoError(t, err)
-	stepErr := runner.Steps(1)
-	sourceErr, dbErr := runner.Close()
-	require.NoError(t, stepErr)
-	require.NoError(t, sourceErr)
-	require.NoError(t, dbErr)
+	t.Cleanup(func() {
+		sourceErr, dbErr := runner.Close()
+		require.NoError(t, sourceErr)
+		require.NoError(t, dbErr)
+	})
+	require.NoError(t, runner.Steps(1))
+	require.True(t, db.Migrator().HasTable("users"))
+	require.False(t, db.Migrator().HasTable("revoked_tokens"))
+	require.NoError(t, runner.Steps(1))
+	require.True(t, db.Migrator().HasTable("revoked_tokens"))
+	require.True(t, db.Migrator().HasIndex("revoked_tokens", "revoked_tokens_expires_at_idx"))
+	require.NoError(t, run([]string{"down"}))
+	require.False(t, db.Migrator().HasTable("revoked_tokens"))
 	require.True(t, db.Migrator().HasTable("users"))
 	require.NoError(t, run([]string{"down"}))
 	require.False(t, db.Migrator().HasTable("users"))

@@ -18,6 +18,8 @@ type Dependencies struct {
 	PingDB       func(context.Context) error
 	RegisterUser func(context.Context, user.Registration) (user.User, error)
 	Login        func(context.Context, string, string) (auth.Token, error)
+	Authenticate func(context.Context, string) (auth.Session, error)
+	Logout       func(context.Context, auth.Session) error
 }
 
 func NewRouter(deps Dependencies) *chi.Mux {
@@ -30,6 +32,10 @@ func NewRouter(deps Dependencies) *chi.Mux {
 	registerOpenAPI(r)
 	r.Post("/api/register", JSONHandler(deps.register))
 	r.With(limitLogins).Post("/api/login", JSONHandler(deps.login))
+	r.Group(func(r chi.Router) {
+		r.Use(deps.requireAuth)
+		r.Post("/api/logout", deps.logout)
+	})
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
 	})

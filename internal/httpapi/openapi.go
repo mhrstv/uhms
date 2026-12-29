@@ -41,6 +41,7 @@ info:
     | --- | --- | --- |
     | 400 | invalid_json | The JSON object does not match the expected structure. |
     | 401 | invalid_credentials | The email or password is incorrect. |
+    | 401 | unauthorized | A valid bearer token is required. |
     | 404 | not_found | No endpoint matches the path. |
     | 405 | method_not_allowed | Check the Allow response header for supported methods. |
     | 409 | email_taken | This email address is already registered. |
@@ -160,6 +161,23 @@ paths:
                   request_id: request-123
         '500':
           $ref: '#/components/responses/InternalError'
+  /api/logout:
+    post:
+      operationId: logout
+      tags: [Users]
+      summary: Revoke the current session
+      description: |
+        Send the JWT from login in the Authorization header using the Bearer scheme.
+        Only the presented token is revoked. Other sessions remain active.
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: The token has been revoked until its expiration.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /healthz:
     get:
       operationId: checkLiveness
@@ -228,6 +246,11 @@ paths:
               schema:
                 type: string
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
   schemas:
     RegisterRequest:
       type: object
@@ -349,6 +372,22 @@ components:
           type: string
           description: The rule's constraint, such as a minimum length.
   responses:
+    Unauthorized:
+      description: The bearer token is missing, invalid, expired or revoked.
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+          example: Bearer
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: unauthorized
+              message: A valid bearer token is required.
+              request_id: request-123
     InvalidJSON:
       description: The body is missing, malformed or does not match the request shape (400).
       content:
