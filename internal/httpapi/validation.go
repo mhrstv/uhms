@@ -7,9 +7,11 @@ import (
 	"mime"
 	"net/http"
 	"reflect"
+	"strconv"
 	"strings"
 
 	"github.com/go-playground/validator/v10"
+	"github.com/go-playground/validator/v10/non-standard/validators"
 )
 
 const maxJSONBytes = 1 << 20
@@ -22,6 +24,15 @@ func newValidator() *validator.Validate {
 		name, _, _ := strings.Cut(field.Tag.Get("json"), ",")
 		return name
 	})
+	if err := v.RegisterValidation("notblank", validators.NotBlank); err != nil {
+		panic(err)
+	}
+	if err := v.RegisterValidation("maxbytes", func(field validator.FieldLevel) bool {
+		limit, err := strconv.Atoi(field.Param())
+		return err == nil && field.Field().Len() <= limit
+	}); err != nil {
+		panic(err)
+	}
 	return v
 }
 
@@ -45,6 +56,9 @@ func JSONHandler[T any](next func(http.ResponseWriter, *http.Request, T)) http.H
 			return
 		}
 
+		if v, ok := any(input).(interface{ normalize() }); ok {
+			v.normalize()
+		}
 		if err := validate.StructCtx(r.Context(), input); err != nil {
 			violations, ok := errors.AsType[validator.ValidationErrors](err)
 			if !ok {

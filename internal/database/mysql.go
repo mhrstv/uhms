@@ -46,7 +46,7 @@ func Open(settings Config) (*gorm.DB, error) {
 	}), &gorm.Config{
 		DisableAutomaticPing: true,
 		TranslateError:       true,
-		NowFunc:              func() time.Time { return time.Now().UTC() },
+		NowFunc:              func() time.Time { return time.Now().UTC().Truncate(time.Microsecond) },
 		Logger:               logger.Discard,
 	})
 	if err != nil {
