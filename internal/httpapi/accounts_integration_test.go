@@ -135,3 +135,65 @@ func TestLoginMySQL(t *testing.T) {
 		require.Len(t, payload, 5)
 	}
 }
+
+func TestLogoutMySQL(t *testing.T) {
+	db := migratedDatabase(t)
+	cfg := auth.Config{Secret: rand.Text() + rand.Text(), TTL: time.Hour}
+	sessions, err := auth.NewService(db, cfg)
+	require.NoError(t, err)
+	router := httpapi.NewRouter(httpapi.Dependencies{
+		RegisterUser: user.NewService(db).Register,
+		Login:        sessions.Login,
+		Authenticate: sessions.Authenticate,
+		Logout:       sessions.Logout,
+	})
+	created := postRegistration(router, jsonString(t, registration()))
+	require.Equal(t, http.StatusCreated, created.Code)
+	login := func() string {
+		t.Helper()
+		rec := postLogin(router, credentials)
+		require.Equal(t, http.StatusOK, rec.Code)
+		var result struct {
+			Token string `json:"token"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &result))
+		require.NotEmpty(t, result.Token)
+		return result.Token
+	}
+	first, second := login(), login()
+	ctx := t.Context()
+	session, err := sessions.Authenticate(ctx, first)
+	require.NoError(t, err)
+	require.NoError(t, db.Exec("INSERT INTO revoked_tokens (jti, expires_at) VALUES (?, ?)", "expired", time.Now().UTC().Add(-time.Hour)).Error)
+
+	var status [2]int
+	var wg sync.WaitGroup
+	for i := range status {
+		wg.Go(func() {
+			status[i] = postLogout(router, "Bearer "+first).Code
+		})
+	}
+	wg.Wait()
+	require.ElementsMatch(t, []int{http.StatusNoContent, http.StatusUnauthorized}, status[:])
+	var rows []struct {
+		JTI       string
+		ExpiresAt time.Time
+	}
+	require.NoError(t, db.Table("revoked_tokens").Find(&rows).Error)
+	require.Len(t, rows, 1)
+	require.Equal(t, session.TokenID, rows[0].JTI)
+	require.Equal(t, session.ExpiresAt, rows[0].ExpiresAt)
+
+	other, err := auth.NewService(db, cfg)
+	require.NoError(t, err)
+	_, err = other.Authenticate(ctx, first)
+	require.ErrorIs(t, err, auth.ErrInvalidToken)
+	stillActive, err := other.Authenticate(ctx, second)
+	require.NoError(t, err)
+	require.Equal(t, session.UserID, stillActive.UserID)
+	require.NotEqual(t, session.TokenID, stillActive.TokenID)
+	rec := postLogout(router, "Bearer "+first)
+	require.Equal(t, http.StatusUnauthorized, rec.Code)
+	assertAPIError(t, rec, "unauthorized")
+	require.Equal(t, http.StatusNoContent, postLogout(router, "Bearer "+second).Code)
+}

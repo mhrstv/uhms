@@ -73,6 +73,7 @@ func TestOpenAPIErrorExamples(t *testing.T) {
 	}{
 		{"POST", "/api/register", "application/json", "{", 400, ""},
 		{"POST", "/api/login", "application/json", credentials, 401, ""},
+		{"POST", "/api/logout", "", "", 401, ""},
 		{"POST", "/api/register", "application/json", jsonString(t, registration()), 409, ""},
 		{"POST", "/api/register", "application/json", strings.Repeat(" ", 1<<20+1), 413, ""},
 		{"POST", "/api/register", "text/plain", "{}", 415, ""},

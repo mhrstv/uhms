@@ -90,6 +90,8 @@ func run() error {
 			PingDB:       db.PingContext,
 			RegisterUser: users.Register,
 			Login:        sessions.Login,
+			Authenticate: sessions.Authenticate,
+			Logout:       sessions.Logout,
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
 		IdleTimeout:       time.Minute,
