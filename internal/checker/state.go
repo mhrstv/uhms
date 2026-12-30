@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+
+	"github.com/mhrstv/uhms/internal/monitor"
 )
 
 func transition(status string, failures int, result string, threshold int) (string, int) {
@@ -25,7 +27,7 @@ type incident struct {
 	Cause     string
 }
 
-func updateIncident(tx *gorm.DB, row check, status string) (int64, string, error) {
+func updateIncident(tx *gorm.DB, row monitor.Check, status string) (int64, string, error) {
 	var open incident
 	err := tx.Where("monitor_id = ? AND resolved_at IS NULL", row.MonitorID).Take(&open).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {

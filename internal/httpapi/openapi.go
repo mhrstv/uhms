@@ -193,12 +193,8 @@ paths:
           name: role
           schema:
             $ref: '#/components/schemas/Role'
-        - in: query
-          name: page
-          schema: {type: integer, minimum: 1, default: 1}
-        - in: query
-          name: page_size
-          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
       responses:
         '200':
           description: A page of matching users and the total matching count.
@@ -336,12 +332,8 @@ paths:
       security:
         - bearerAuth: []
       parameters:
-        - in: query
-          name: page
-          schema: {type: integer, minimum: 1, default: 1}
-        - in: query
-          name: page_size
-          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
       responses:
         '200':
           description: A page of monitors and the total visible count.
@@ -405,10 +397,7 @@ paths:
           $ref: '#/components/responses/InternalError'
   /api/monitors/{monitorId}:
     parameters:
-      - name: monitorId
-        in: path
-        required: true
-        schema: {type: integer, format: int64, minimum: 1}
+      - $ref: '#/components/parameters/MonitorId'
     get:
       operationId: getMonitor
       tags: [Monitors]
@@ -490,6 +479,71 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '500':
           $ref: '#/components/responses/InternalError'
+  /api/monitors/{monitorId}/checks:
+    parameters:
+      - $ref: '#/components/parameters/MonitorId'
+    get:
+      operationId: listMonitorChecks
+      tags: [Monitors]
+      summary: Read check history as the monitor owner or an administrator
+      description: Checks are ordered by check time, newest first. Higher IDs come first when timestamps match.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: A page of check results and the total count for this monitor.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/MonitorNotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/monitors/{monitorId}/stats:
+    parameters:
+      - $ref: '#/components/parameters/MonitorId'
+    get:
+      operationId: getMonitorStats
+      tags: [Monitors]
+      summary: Read monitor statistics as the owner or an administrator
+      description: |
+        The rolling range ends at the current UTC time and includes both endpoints.
+        Uptime is the percentage of checks that succeeded. Average response time
+        includes failed checks. Both values are rounded to two decimal places
+        and are null when there are no checks in the range.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: range
+          in: query
+          schema: {type: string, enum: [24h, 7d, 30d], default: 24h}
+      responses:
+        '200':
+          description: The monitor's check counts, uptime and average response time.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MonitorStats'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/MonitorNotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /healthz:
     get:
       operationId: checkLiveness
@@ -558,6 +612,20 @@ paths:
               schema:
                 type: string
 components:
+  parameters:
+    MonitorId:
+      name: monitorId
+      in: path
+      required: true
+      schema: {type: integer, format: int64, minimum: 1}
+    Page:
+      name: page
+      in: query
+      schema: {type: integer, minimum: 1, default: 1}
+    PageSize:
+      name: page_size
+      in: query
+      schema: {type: integer, minimum: 1, maximum: 100, default: 20}
   securitySchemes:
     bearerAuth:
       type: http
@@ -774,6 +842,48 @@ components:
         page: {type: integer, minimum: 1}
         page_size: {type: integer, minimum: 1, maximum: 100}
         total: {type: integer, format: int64, minimum: 0}
+    Check:
+      type: object
+      additionalProperties: false
+      required: [id, monitor_id, status, status_code, response_time_ms, error, checked_at]
+      properties:
+        id: {type: integer, format: int64, minimum: 1}
+        monitor_id: {type: integer, format: int64, minimum: 1}
+        status:
+          type: string
+          enum: [up, down]
+          description: Individual probe result before applying the consecutive failure threshold.
+        status_code:
+          type: integer
+          nullable: true
+          description: HTTP status code, or null for TCP checks and requests without an HTTP response.
+        response_time_ms: {type: integer, format: int64, minimum: 0}
+        error: {type: string, nullable: true}
+        checked_at: {type: string, format: date-time}
+    CheckList:
+      type: object
+      additionalProperties: false
+      required: [checks, page, page_size, total]
+      properties:
+        checks:
+          type: array
+          items:
+            $ref: '#/components/schemas/Check'
+        page: {type: integer, minimum: 1}
+        page_size: {type: integer, minimum: 1, maximum: 100}
+        total: {type: integer, format: int64, minimum: 0}
+    MonitorStats:
+      type: object
+      additionalProperties: false
+      required: [monitor_id, range, total_checks, successful_checks, failed_checks, uptime_percentage, average_response_time_ms]
+      properties:
+        monitor_id: {type: integer, format: int64, minimum: 1}
+        range: {type: string, enum: [24h, 7d, 30d]}
+        total_checks: {type: integer, format: int64, minimum: 0}
+        successful_checks: {type: integer, format: int64, minimum: 0}
+        failed_checks: {type: integer, format: int64, minimum: 0}
+        uptime_percentage: {type: number, minimum: 0, maximum: 100, nullable: true}
+        average_response_time_ms: {type: number, minimum: 0, nullable: true}
     ErrorResponse:
       type: object
       additionalProperties: false

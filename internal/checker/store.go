@@ -54,16 +54,6 @@ func (s store) release(ctx context.Context, entry job) error {
 		WHERE id = ? AND locked_until = ?`, entry.ID, entry.LockedUntil).Error
 }
 
-type check struct {
-	ID             int64
-	MonitorID      int64
-	Status         string
-	StatusCode     *int
-	ResponseTimeMS int64
-	Error          *string
-	CheckedAt      time.Time
-}
-
 type event struct {
 	Type      string
 	MonitorID int64
@@ -96,7 +86,7 @@ func (s store) complete(ctx context.Context, entry job, result Result) (bool, er
 		if err != nil {
 			return err
 		}
-		row := check{
+		row := monitor.Check{
 			MonitorID: current.ID, Status: result.Status, StatusCode: result.StatusCode,
 			ResponseTimeMS: result.Duration.Milliseconds(), Error: result.Error, CheckedAt: entry.ClaimedAt,
 		}

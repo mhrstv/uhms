@@ -91,13 +91,9 @@ func (deps Dependencies) createMonitor(w http.ResponseWriter, r *http.Request, i
 }
 
 func (deps Dependencies) listMonitors(w http.ResponseWriter, r *http.Request) {
-	page, filters, invalid := parseListQuery(r.URL.RawQuery)
+	page, invalid := parsePagination(r.URL.RawQuery)
 	if invalid != nil {
 		validationError(w, r, *invalid)
-		return
-	}
-	if len(filters) != 0 {
-		validationError(w, r, fieldError{Field: "query", Rule: "unknown_field"})
 		return
 	}
 	entries, total, err := deps.Monitors.List(r.Context(), currentSession(r), page.Number, page.Size)

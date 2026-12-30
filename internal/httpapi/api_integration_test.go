@@ -313,15 +313,19 @@ func TestUserProfilesMySQL(t *testing.T) {
 	request(adminToken, "GET", ownerPath, "", 404)
 }
 
-func TestMonitorsMySQL(t *testing.T) {
-	db := migratedDatabase(t)
+type monitorAccounts struct {
+	ownerID             int64
+	owner, other, admin string
+}
+
+func monitorAPI(t *testing.T, db *gorm.DB) (http.Handler, monitorAccounts) {
+	t.Helper()
 	users := user.NewService(db)
 	sessions, err := auth.NewService(db, auth.Config{Secret: rand.Text() + rand.Text(), TTL: time.Hour})
 	require.NoError(t, err)
 	router := httpapi.NewRouter(httpapi.Dependencies{
 		Users: users, Monitors: monitor.NewService(db), Authenticate: sessions.Authenticate,
 	})
-	doc := loadOpenAPI(t, router)
 	account := func(email string, admin bool) (int64, string) {
 		t.Helper()
 		input := user.Registration{Email: email, FirstName: "Local", LastName: "Test", Password: rand.Text()}
@@ -337,6 +341,13 @@ func TestMonitorsMySQL(t *testing.T) {
 	ownerID, owner := account("owner@example.org", false)
 	_, other := account("other@example.org", false)
 	_, admin := account("admin@example.org", true)
+	return router, monitorAccounts{ownerID, owner, other, admin}
+}
+
+func TestMonitorsMySQL(t *testing.T) {
+	router, accounts := monitorAPI(t, migratedDatabase(t))
+	ownerID, owner, other, admin := accounts.ownerID, accounts.owner, accounts.other, accounts.admin
+	doc := loadOpenAPI(t, router)
 	const collection = "/api/monitors"
 	request := func(token, method, path, body string, status int) map[string]any {
 		t.Helper()
@@ -418,4 +429,105 @@ func TestMonitorsMySQL(t *testing.T) {
 	require.Equal(t, 204, apiRequest(router, "DELETE", "/api/users/"+strconv.FormatInt(ownerID, 10), owner, "").Code)
 	request(admin, "GET", pathFor(owned), "", 404)
 	require.Empty(t, request(admin, "GET", collection, "", 200)["monitors"])
+}
+
+func TestMonitorChecksMySQL(t *testing.T) {
+	now := time.Date(2026, 1, 1, 0, 0, 0, 123456000, time.UTC)
+	db := migratedDatabase(t).Session(&gorm.Session{NowFunc: func() time.Time { return now }})
+	router, accounts := monitorAPI(t, db)
+	doc := loadOpenAPI(t, router)
+	service := monitor.NewService(db)
+	owner := auth.Session{UserID: accounts.ownerID, Role: auth.RoleUser}
+	site, err := service.Create(t.Context(), owner, monitor.Changes{
+		Name: new("Site"), Type: new("http"), Target: new("https://example.org"), IsPublic: new(true),
+	})
+	require.NoError(t, err)
+	tcp, err := service.Create(t.Context(), owner, monitor.Changes{
+		Name: new("TCP"), Type: new("tcp"), Target: new("example.org:443"), Enabled: new(false),
+	})
+	require.NoError(t, err)
+	get := func(token string, id int64, endpoint string, status int) map[string]any {
+		t.Helper()
+		path := "/api/monitors/" + strconv.FormatInt(id, 10) + "/" + endpoint
+		rec := apiRequest(router, "GET", path, token, "")
+		require.Equal(t, status, rec.Code, rec.Body.String())
+		name, _, _ := strings.Cut(endpoint, "?")
+		response := doc.Paths.Value("/api/monitors/{monitorId}/" + name).Get.Responses.Status(status)
+		var data map[string]any
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &data))
+		require.NoError(t, response.Value.Content.Get("application/json").Schema.Value.VisitJSON(data))
+		return data
+	}
+
+	for _, endpoint := range []string{"checks", "stats"} {
+		get("", site.ID, endpoint, 401)
+		get(accounts.other, site.ID, endpoint, 403)
+		get(accounts.admin, tcp.ID+1, endpoint, 404)
+	}
+	require.Equal(t, map[string]any{
+		"checks": []any{}, "page": float64(1), "page_size": float64(20), "total": float64(0),
+	}, get(accounts.owner, site.ID, "checks", 200))
+	require.Equal(t, map[string]any{
+		"monitor_id": float64(site.ID), "range": "24h", "total_checks": float64(0),
+		"successful_checks": float64(0), "failed_checks": float64(0),
+		"uptime_percentage": nil, "average_response_time_ms": nil,
+	}, get(accounts.owner, site.ID, "stats", 200))
+
+	const day = 24 * time.Hour
+	checks := []monitor.Check{
+		{MonitorID: site.ID, Status: "up", StatusCode: new(200), ResponseTimeMS: 100, CheckedAt: now.Add(-day)},
+		{MonitorID: site.ID, Status: "down", StatusCode: new(503), ResponseTimeMS: 201, Error: new("expected HTTP 200, received 503"), CheckedAt: now},
+		{MonitorID: site.ID, Status: "up", StatusCode: new(200), ResponseTimeMS: 30, CheckedAt: now},
+		{MonitorID: site.ID, Status: "down", Error: new("check timed out"), ResponseTimeMS: 169, CheckedAt: now.Add(-7 * day)},
+		{MonitorID: site.ID, Status: "up", StatusCode: new(200), ResponseTimeMS: 50, CheckedAt: now.Add(-30 * day)},
+		{MonitorID: site.ID, Status: "down", Error: new("connection failed"), ResponseTimeMS: 10, CheckedAt: now.Add(-30*day - time.Microsecond)},
+		{MonitorID: tcp.ID, Status: "down", Error: new("connection failed"), ResponseTimeMS: 0, CheckedAt: now},
+	}
+	require.NoError(t, db.Create(&checks).Error)
+	first := get(accounts.owner, site.ID, "checks?page_size=1", 200)
+	require.Equal(t, float64(6), first["total"])
+	require.Equal(t, float64(1), first["page_size"])
+	require.Equal(t, []any{map[string]any{
+		"id": float64(checks[2].ID), "monitor_id": float64(site.ID), "status": "up", "status_code": float64(200),
+		"response_time_ms": float64(30), "error": nil, "checked_at": now.Format(time.RFC3339Nano),
+	}}, first["checks"])
+	second := get(accounts.admin, site.ID, "checks?page=2&page_size=1", 200)
+	require.Equal(t, float64(2), second["page"])
+	require.Equal(t, float64(6), second["total"])
+	require.Equal(t, []any{map[string]any{
+		"id": float64(checks[1].ID), "monitor_id": float64(site.ID), "status": "down", "status_code": float64(503),
+		"response_time_ms": float64(201), "error": *checks[1].Error, "checked_at": now.Format(time.RFC3339Nano),
+	}}, second["checks"])
+	last := get(accounts.owner, site.ID, "checks?page=4&page_size=2", 200)
+	require.Equal(t, []any{}, last["checks"])
+	require.Equal(t, float64(6), last["total"])
+	tcpHistory := get(accounts.owner, tcp.ID, "checks", 200)
+	require.Equal(t, []any{map[string]any{
+		"id": float64(checks[6].ID), "monitor_id": float64(tcp.ID), "status": "down", "status_code": nil,
+		"response_time_ms": float64(0), "error": "connection failed", "checked_at": now.Format(time.RFC3339Nano),
+	}}, tcpHistory["checks"])
+	tcpStats := get(accounts.owner, tcp.ID, "stats", 200)
+	require.Equal(t, float64(0), tcpStats["uptime_percentage"])
+	require.Equal(t, float64(0), tcpStats["average_response_time_ms"])
+
+	future := monitor.Check{MonitorID: site.ID, Status: "up", ResponseTimeMS: 500, CheckedAt: now.Add(time.Microsecond)}
+	require.NoError(t, db.Create(&future).Error)
+	for _, tc := range []struct {
+		window                            string
+		total, successes, uptime, average float64
+	}{
+		{"24h", 3, 2, 66.67, 110.33},
+		{"7d", 4, 2, 50, 125},
+		{"30d", 5, 3, 60, 110},
+	} {
+		stats := get(accounts.admin, site.ID, "stats?range="+tc.window, 200)
+		require.Equal(t, map[string]any{
+			"monitor_id": float64(site.ID), "range": tc.window, "total_checks": tc.total,
+			"successful_checks": tc.successes, "failed_checks": tc.total - tc.successes,
+			"uptime_percentage": tc.uptime, "average_response_time_ms": tc.average,
+		}, stats)
+		if tc.window == "24h" {
+			require.Equal(t, stats, get(accounts.owner, site.ID, "stats", 200))
+		}
+	}
 }
