@@ -19,6 +19,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/mhrstv/uhms/internal/auth"
+	"github.com/mhrstv/uhms/internal/channel"
 	"github.com/mhrstv/uhms/internal/httpapi"
 	"github.com/mhrstv/uhms/internal/incident"
 	"github.com/mhrstv/uhms/internal/monitor"
@@ -314,19 +315,19 @@ func TestUserProfilesMySQL(t *testing.T) {
 	request(adminToken, "GET", ownerPath, "", 404)
 }
 
-type monitorAccounts struct {
+type testAccounts struct {
 	ownerID, otherID, adminID int64
 	owner, other, admin       string
 }
 
-func monitorAPI(t *testing.T, db *gorm.DB) (http.Handler, monitorAccounts) {
+func authenticatedAPI(t *testing.T, db *gorm.DB) (http.Handler, testAccounts) {
 	t.Helper()
 	users := user.NewService(db)
 	sessions, err := auth.NewService(db, auth.Config{Secret: rand.Text() + rand.Text(), TTL: time.Hour})
 	require.NoError(t, err)
 	router := httpapi.NewRouter(httpapi.Dependencies{
 		Users: users, Monitors: monitor.NewService(db), Incidents: incident.NewService(db),
-		Authenticate: sessions.Authenticate,
+		Channels: channel.NewService(db), Authenticate: sessions.Authenticate,
 	})
 	account := func(email string, admin bool) (int64, string) {
 		t.Helper()
@@ -343,15 +344,119 @@ func monitorAPI(t *testing.T, db *gorm.DB) (http.Handler, monitorAccounts) {
 	ownerID, owner := account("owner@example.org", false)
 	otherID, other := account("other@example.org", false)
 	adminID, admin := account("admin@example.org", true)
-	return router, monitorAccounts{
+	return router, testAccounts{
 		ownerID: ownerID, otherID: otherID, adminID: adminID,
 		owner: owner, other: other, admin: admin,
 	}
 }
 
+func TestChannelsMySQL(t *testing.T) {
+	db := migratedDatabase(t)
+	router, accounts := authenticatedAPI(t, db)
+	doc := loadOpenAPI(t, router)
+	const collection = "/api/channels"
+	request := func(token, method, suffix, body string, status int) map[string]any {
+		t.Helper()
+		rec := apiRequest(router, method, collection+suffix, token, body)
+		require.Equal(t, status, rec.Code, rec.Body.String())
+		if status == http.StatusNoContent {
+			require.Empty(t, rec.Body.String())
+			return nil
+		}
+		path := collection
+		if strings.HasPrefix(suffix, "/") {
+			path += "/{channelId}"
+		}
+		response := doc.Paths.Value(path).GetOperation(method).Responses.Status(status)
+		var data map[string]any
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &data))
+		require.NoError(t, response.Value.Content.Get("application/json").Schema.Value.VisitJSON(data))
+		if status < 300 {
+			require.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+		} else {
+			require.NotContains(t, rec.Body.String(), "SensitiveToken")
+		}
+		return data
+	}
+	pathFor := func(data map[string]any) string {
+		return "/" + strconv.FormatInt(int64(data["id"].(float64)), 10)
+	}
+	owner, other, admin := accounts.owner, accounts.other, accounts.admin
+	empty := request(owner, "GET", "", "", 200)
+	require.Equal(t, map[string]any{
+		"channels": []any{}, "total": float64(0), "page": float64(1), "page_size": float64(20),
+	}, empty)
+	request(owner, "POST", "", `{"owner_id":2,"url":"https://example.org/hook"}`, 400)
+	request(owner, "POST", "", `{"url":"https://example.org/hook#fragment"}`, 422)
+	first := request(owner, "POST", "", `{"url":" https://example.org/Alerts?key=SensitiveToken "}`, 201)
+	require.Equal(t, float64(accounts.ownerID), first["owner_id"])
+	require.Equal(t, "webhook", first["type"])
+	require.Equal(t, true, first["enabled"])
+	require.Equal(t, "https://example.org/Alerts?key=SensitiveToken", first["url"])
+	path := pathFor(first)
+	require.Equal(t, first, request(owner, "GET", path, "", 200))
+	second := request(owner, "POST", "", `{"type":" WEBHOOK ","url":"http://receiver:8080/local","enabled":false}`, 201)
+	require.Equal(t, false, second["enabled"])
+	require.Equal(t, "webhook", second["type"])
+	require.Equal(t, second, request(owner, "GET", pathFor(second), "", 200))
+	page := request(owner, "GET", "?page=2&page_size=1", "", 200)
+	require.Equal(t, float64(2), page["total"])
+	require.Equal(t, float64(2), page["page"])
+	require.Equal(t, float64(1), page["page_size"])
+	require.Equal(t, []any{second}, page["channels"])
+	require.Equal(t, []any{first, second}, request(owner, "GET", "", "", 200)["channels"])
+	for _, token := range []string{other, admin} {
+		require.Equal(t, empty, request(token, "GET", "", "", 200))
+		request(token, "GET", path, "", 403)
+		request(token, "PUT", path, `{"enabled":false}`, 403)
+		request(token, "DELETE", path, "", 403)
+	}
+	adminChannel := request(admin, "POST", "", `{"url":"https://example.org/admin"}`, 201)
+	require.Equal(t, float64(accounts.adminID), adminChannel["owner_id"])
+	require.Equal(t, []any{adminChannel}, request(admin, "GET", "", "", 200)["channels"])
+	request(owner, "GET", pathFor(adminChannel), "", 403)
+	request(owner, "PUT", path, `{"url":"https://user:SensitiveToken@example.org","enabled":false}`, 422)
+	require.Equal(t, first, request(owner, "GET", path, "", 200))
+	disabled := request(owner, "PUT", path, `{"enabled":false}`, 200)
+	require.Equal(t, false, disabled["enabled"])
+	require.Equal(t, first["url"], disabled["url"])
+	require.Equal(t, disabled, request(owner, "GET", path, "", 200))
+	edited := request(owner, "PUT", path, `{"url":"https://example.org/updated"}`, 200)
+	require.Equal(t, false, edited["enabled"])
+	require.Equal(t, "https://example.org/updated", edited["url"])
+	require.Equal(t, first["created_at"], edited["created_at"])
+	require.Equal(t, edited, request(owner, "GET", path, "", 200))
+
+	var wg sync.WaitGroup
+	var responses [2]*httptest.ResponseRecorder
+	start := make(chan struct{})
+	for i, body := range []string{`{"enabled":true}`, `{"url":"https://example.org/final"}`} {
+		wg.Go(func() {
+			<-start
+			responses[i] = apiRequest(router, "PUT", collection+path, owner, body)
+		})
+	}
+	close(start)
+	wg.Wait()
+	for _, rec := range responses {
+		require.Equal(t, 200, rec.Code, rec.Body.String())
+	}
+	final := request(owner, "GET", path, "", 200)
+	require.Equal(t, true, final["enabled"])
+	require.Equal(t, "https://example.org/final", final["url"])
+	request(owner, "DELETE", path, "", 204)
+	request(owner, "GET", path, "", 404)
+	request(owner, "PUT", path, `{"enabled":true}`, 404)
+	request(owner, "DELETE", path, "", 404)
+	require.Equal(t, []any{second}, request(owner, "GET", "", "", 200)["channels"])
+	require.Equal(t, 204, apiRequest(router, "DELETE", "/api/users/"+strconv.FormatInt(accounts.ownerID, 10), owner, "").Code)
+	request(admin, "GET", pathFor(second), "", 404)
+	require.Equal(t, adminChannel, request(admin, "GET", pathFor(adminChannel), "", 200))
+}
+
 func TestIncidentsMySQL(t *testing.T) {
 	db := migratedDatabase(t)
-	router, accounts := monitorAPI(t, db)
+	router, accounts := authenticatedAPI(t, db)
 	doc := loadOpenAPI(t, router)
 	create := func(ownerID int64, public bool) int64 {
 		t.Helper()
@@ -469,7 +574,7 @@ func TestIncidentsMySQL(t *testing.T) {
 }
 
 func TestMonitorsMySQL(t *testing.T) {
-	router, accounts := monitorAPI(t, migratedDatabase(t))
+	router, accounts := authenticatedAPI(t, migratedDatabase(t))
 	ownerID, owner, other, admin := accounts.ownerID, accounts.owner, accounts.other, accounts.admin
 	doc := loadOpenAPI(t, router)
 	const collection = "/api/monitors"
@@ -558,7 +663,7 @@ func TestMonitorsMySQL(t *testing.T) {
 func TestMonitorChecksMySQL(t *testing.T) {
 	now := time.Date(2026, 1, 1, 0, 0, 0, 123456000, time.UTC)
 	db := migratedDatabase(t).Session(&gorm.Session{NowFunc: func() time.Time { return now }})
-	router, accounts := monitorAPI(t, db)
+	router, accounts := authenticatedAPI(t, db)
 	doc := loadOpenAPI(t, router)
 	service := monitor.NewService(db)
 	owner := auth.Session{UserID: accounts.ownerID, Role: auth.RoleUser}

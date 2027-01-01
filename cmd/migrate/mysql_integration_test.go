@@ -48,6 +48,11 @@ func TestMigrations(t *testing.T) {
 	require.True(t, db.Migrator().HasIndex("checks", "checks_monitor_time_idx"))
 	require.True(t, db.Migrator().HasIndex("incidents", "incidents_monitor_resolved_idx"))
 	require.True(t, db.Migrator().HasIndex("events", "events_created_idx"))
+	require.NoError(t, runner.Steps(1))
+	require.True(t, db.Migrator().HasIndex("alert_channels", "alert_channels_owner_idx"))
+	require.NoError(t, run([]string{"down"}))
+	require.False(t, db.Migrator().HasTable("alert_channels"))
+	require.True(t, db.Migrator().HasTable("incidents"))
 	require.NoError(t, run([]string{"down"}))
 	for _, table := range []string{"checks", "incidents", "events"} {
 		require.False(t, db.Migrator().HasTable(table))

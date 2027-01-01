@@ -15,6 +15,7 @@ import (
 	"github.com/caarlos0/env/v11"
 
 	"github.com/mhrstv/uhms/internal/auth"
+	"github.com/mhrstv/uhms/internal/channel"
 	"github.com/mhrstv/uhms/internal/database"
 	"github.com/mhrstv/uhms/internal/healthcheck"
 	"github.com/mhrstv/uhms/internal/httpapi"
@@ -92,6 +93,7 @@ func run(bootstrapAdmin string) error {
 			Users:        users,
 			Monitors:     monitor.NewService(orm),
 			Incidents:    incident.NewService(orm),
+			Channels:     channel.NewService(orm),
 			Login:        sessions.Login,
 			Authenticate: sessions.Authenticate,
 			Logout:       sessions.Logout,

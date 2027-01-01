@@ -1,4 +1,4 @@
-package monitor
+package target
 
 import (
 	"net"
@@ -33,7 +33,7 @@ func validPort(port string) bool {
 	return err == nil && n > 0
 }
 
-func validHTTP(target string) bool {
+func ValidHTTP(target string) bool {
 	if strings.ContainsAny(target, "#\\") || strings.IndexFunc(target, unicode.IsSpace) >= 0 {
 		return false
 	}
@@ -47,7 +47,7 @@ func validHTTP(target string) bool {
 	return !strings.HasSuffix(u.Host, ":") && (u.Port() == "" || validPort(u.Port()))
 }
 
-func validTCP(target string) bool {
+func ValidTCP(target string) bool {
 	host, port, err := net.SplitHostPort(target)
 	return err == nil && validHost(host) && validPort(port) && strings.HasPrefix(target, "[") == strings.Contains(host, ":")
 }

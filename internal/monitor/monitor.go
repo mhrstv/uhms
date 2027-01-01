@@ -3,6 +3,8 @@ package monitor
 import (
 	"cmp"
 	"time"
+
+	"github.com/mhrstv/uhms/internal/target"
 )
 
 type Monitor struct {
@@ -70,13 +72,13 @@ func (m Monitor) withChanges(input Changes, now time.Time) (Monitor, error) {
 	}
 	switch next.Type {
 	case "http":
-		if !validHTTP(next.Target) {
+		if !target.ValidHTTP(next.Target) {
 			return Monitor{}, &InvalidField{"target", "http_url"}
 		}
 		next.Method = cmp.Or(input.Method, m.Method, new("GET"))
 		next.ExpectedStatus = cmp.Or(input.ExpectedStatus, m.ExpectedStatus, new(200))
 	case "tcp":
-		if !validTCP(next.Target) {
+		if !target.ValidTCP(next.Target) {
 			return Monitor{}, &InvalidField{"target", "host_port"}
 		}
 		if input.Method != nil {
