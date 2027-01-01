@@ -48,6 +48,7 @@ info:
     | 404 | user_not_found | The requested user does not exist. |
     | 404 | monitor_not_found | The requested monitor does not exist. |
     | 404 | incident_not_found | The requested incident does not exist. |
+    | 404 | channel_not_found | The requested alert channel does not exist. |
     | 405 | method_not_allowed | Check the Allow response header for supported methods. |
     | 409 | email_taken | This email address is already registered. |
     | 413 | payload_too_large | The body exceeds 1 MiB. |
@@ -112,9 +113,7 @@ paths:
           description: The JWT and its expiration time.
           headers:
             Cache-Control:
-              schema:
-                type: string
-                enum: [no-store]
+              $ref: '#/components/headers/NoStore'
           content:
             application/json:
               schema:
@@ -663,6 +662,153 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '500':
           $ref: '#/components/responses/InternalError'
+  /api/channels:
+    get:
+      operationId: listChannels
+      tags: [Alert channels]
+      summary: List your webhook alert channels
+      description: Returns enabled and disabled channels in ascending ID order. Administrators also see only their own channels.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+      responses:
+        '200':
+          description: A page of channels and the total count for the signed-in user.
+          headers:
+            Cache-Control:
+              $ref: '#/components/headers/NoStore'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ChannelList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    post:
+      operationId: createChannel
+      tags: [Alert channels]
+      summary: Add a webhook for your incident notifications
+      description: The signed-in user owns the channel. The type defaults to webhook and the channel starts enabled unless explicitly disabled.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: '#/components/schemas/ChannelChanges'
+                - type: object
+                  required: [url]
+            example:
+              type: webhook
+              url: https://alerts.example.org/hooks/uptime
+              enabled: true
+      responses:
+        '201':
+          $ref: '#/components/responses/Channel'
+        '400':
+          $ref: '#/components/responses/InvalidJSON'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/channels/{channelId}:
+    parameters:
+      - name: channelId
+        in: path
+        required: true
+        schema: {type: integer, format: int64, minimum: 1}
+    get:
+      operationId: getChannel
+      tags: [Alert channels]
+      summary: Read one of your webhook alert channels
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          $ref: '#/components/responses/Channel'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/ChannelNotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    put:
+      operationId: updateChannel
+      tags: [Alert channels]
+      summary: Change a webhook URL or enable or disable a channel
+      description: Only the owner can update the channel. Provide url, enabled or both. Omitted settings are preserved.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChannelChanges'
+            examples:
+              disable:
+                value: {enabled: false}
+              changeDestination:
+                value: {url: https://alerts.example.org/hooks/replacement, enabled: true}
+      responses:
+        '200':
+          $ref: '#/components/responses/Channel'
+        '400':
+          $ref: '#/components/responses/InvalidJSON'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/ChannelNotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    delete:
+      operationId: deleteChannel
+      tags: [Alert channels]
+      summary: Delete one of your webhook alert channels
+      security:
+        - bearerAuth: []
+      responses:
+        '204':
+          description: The channel was deleted.
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/ChannelNotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /healthz:
     get:
       operationId: checkLiveness
@@ -731,6 +877,9 @@ paths:
               schema:
                 type: string
 components:
+  headers:
+    NoStore:
+      schema: {type: string, enum: [no-store]}
   parameters:
     MonitorId:
       name: monitorId
@@ -1033,6 +1182,45 @@ components:
         page: {type: integer, minimum: 1}
         page_size: {type: integer, minimum: 1, maximum: 100}
         total: {type: integer, format: int64, minimum: 0}
+    ChannelChanges:
+      type: object
+      additionalProperties: false
+      anyOf:
+        - required: [url]
+        - required: [enabled]
+      properties:
+        type: {type: string, enum: [webhook]}
+        url:
+          type: string
+          format: uri
+          minLength: 1
+          maxLength: 512
+          description: Absolute HTTP or HTTPS URL without embedded credentials or a fragment.
+        enabled: {type: boolean}
+    Channel:
+      type: object
+      additionalProperties: false
+      required: [id, owner_id, type, url, enabled, created_at, updated_at]
+      properties:
+        id: {type: integer, format: int64, minimum: 1}
+        owner_id: {type: integer, format: int64, minimum: 1}
+        type: {type: string, enum: [webhook]}
+        url: {type: string, format: uri, minLength: 1, maxLength: 512}
+        enabled: {type: boolean}
+        created_at: {type: string, format: date-time}
+        updated_at: {type: string, format: date-time}
+    ChannelList:
+      type: object
+      additionalProperties: false
+      required: [channels, page, page_size, total]
+      properties:
+        channels:
+          type: array
+          items:
+            $ref: '#/components/schemas/Channel'
+        page: {type: integer, minimum: 1}
+        page_size: {type: integer, minimum: 1, maximum: 100}
+        total: {type: integer, format: int64, minimum: 0}
     ErrorResponse:
       type: object
       additionalProperties: false
@@ -1072,6 +1260,26 @@ components:
           type: string
           description: The rule's constraint, such as a minimum length.
   responses:
+    Channel:
+      description: The owner's webhook alert channel.
+      headers:
+        Cache-Control:
+          $ref: '#/components/headers/NoStore'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Channel'
+    ChannelNotFound:
+      description: The requested alert channel does not exist.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: channel_not_found
+              message: The requested alert channel does not exist.
+              request_id: request-123
     Incident:
       description: The incident with its current status and acknowledgement.
       content:

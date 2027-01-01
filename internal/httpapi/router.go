@@ -11,6 +11,7 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 
 	"github.com/mhrstv/uhms/internal/auth"
+	"github.com/mhrstv/uhms/internal/channel"
 	"github.com/mhrstv/uhms/internal/incident"
 	"github.com/mhrstv/uhms/internal/monitor"
 	"github.com/mhrstv/uhms/internal/user"
@@ -41,11 +42,20 @@ type IncidentService interface {
 	Acknowledge(context.Context, auth.Session, int64) (incident.Incident, error)
 }
 
+type ChannelService interface {
+	Create(context.Context, auth.Session, channel.Changes) (channel.AlertChannel, error)
+	List(context.Context, auth.Session, int, int) ([]channel.AlertChannel, int64, error)
+	Get(context.Context, auth.Session, int64) (channel.AlertChannel, error)
+	Update(context.Context, auth.Session, int64, channel.Changes) (channel.AlertChannel, error)
+	Delete(context.Context, auth.Session, int64) error
+}
+
 type Dependencies struct {
 	PingDB       func(context.Context) error
 	Users        UserService
 	Monitors     MonitorService
 	Incidents    IncidentService
+	Channels     ChannelService
 	Login        func(context.Context, string, string) (auth.Token, error)
 	Authenticate func(context.Context, string) (auth.Session, error)
 	Logout       func(context.Context, auth.Session) error
@@ -79,6 +89,11 @@ func NewRouter(deps Dependencies) *chi.Mux {
 		r.Get("/api/incidents", deps.listIncidents)
 		r.Get("/api/incidents/{incidentId}", deps.getIncident)
 		r.Put("/api/incidents/{incidentId}", JSONHandler(deps.acknowledgeIncident))
+		r.Get("/api/channels", deps.listChannels)
+		r.Post("/api/channels", JSONHandler(deps.createChannel))
+		r.Get("/api/channels/{channelId}", deps.getChannel)
+		r.Put("/api/channels/{channelId}", JSONHandler(deps.updateChannel))
+		r.Delete("/api/channels/{channelId}", deps.deleteChannel)
 	})
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.WriteHeader(http.StatusOK)
