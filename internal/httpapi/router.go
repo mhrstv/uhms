@@ -28,6 +28,8 @@ type MonitorService interface {
 	Create(context.Context, auth.Session, monitor.Changes) (monitor.Monitor, error)
 	List(context.Context, auth.Session, int, int) ([]monitor.Monitor, int64, error)
 	Get(context.Context, auth.Session, int64) (monitor.Monitor, error)
+	ListChecks(context.Context, auth.Session, int64, int, int) ([]monitor.Check, int64, error)
+	Stats(context.Context, auth.Session, int64, time.Duration) (monitor.Stats, error)
 	Update(context.Context, auth.Session, int64, monitor.Changes) (monitor.Monitor, error)
 	Delete(context.Context, auth.Session, int64) error
 }
@@ -62,6 +64,8 @@ func NewRouter(deps Dependencies) *chi.Mux {
 		r.Get("/api/monitors", deps.listMonitors)
 		r.Post("/api/monitors", JSONHandler(deps.createMonitor))
 		r.Get("/api/monitors/{monitorId}", deps.getMonitor)
+		r.Get("/api/monitors/{monitorId}/checks", deps.listChecks)
+		r.Get("/api/monitors/{monitorId}/stats", deps.monitorStats)
 		r.Put("/api/monitors/{monitorId}", JSONHandler(deps.updateMonitor))
 		r.Delete("/api/monitors/{monitorId}", deps.deleteMonitor)
 	})

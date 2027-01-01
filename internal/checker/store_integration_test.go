@@ -150,7 +150,7 @@ func testClaims(t *testing.T, db *gorm.DB) {
 	require.NoError(t, err)
 	require.Nil(t, entry)
 	var count int64
-	require.NoError(t, db.Model(&check{}).Count(&count).Error)
+	require.NoError(t, db.Model(&monitor.Check{}).Count(&count).Error)
 	require.Zero(t, count)
 }
 
@@ -192,7 +192,7 @@ func testTransitions(t *testing.T, db *gorm.DB) {
 		require.NoError(t, db.Model(&incident{}).Where("resolved_at IS NULL").Count(&open).Error)
 		require.Equal(t, tc.open, open)
 	}
-	var rows []check
+	var rows []monitor.Check
 	require.NoError(t, db.Order("id").Find(&rows).Error)
 	require.Len(t, rows, 5)
 	require.Equal(t, failure.StatusCode, rows[2].StatusCode)
@@ -283,7 +283,7 @@ func testWorkers(t *testing.T, db *gorm.DB) {
 	require.NoError(t, db.Take(&current, slow.ID).Error)
 	require.Nil(t, current.LockedUntil)
 	require.Equal(t, "unknown", current.CurrentStatus)
-	var rows []check
+	var rows []monitor.Check
 	require.NoError(t, db.Find(&rows).Error)
 	require.Len(t, rows, 1)
 	require.Equal(t, fast.ID, rows[0].MonitorID)

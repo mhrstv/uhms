@@ -7,6 +7,23 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestUptimePercentage(t *testing.T) {
+	for _, tc := range []struct {
+		total, successful int64
+		want              *float64
+	}{
+		{0, 0, nil},
+		{5, 0, new(0.0)},
+		{3, 1, new(33.33)},
+		{3, 2, new(66.67)},
+		{32, 1, new(3.13)},
+		{5, 5, new(100.0)},
+	} {
+		stats := Stats{TotalChecks: tc.total, SuccessfulChecks: tc.successful}
+		require.Equal(t, tc.want, stats.UptimePercentage(), "%d of %d", tc.successful, tc.total)
+	}
+}
+
 func TestTargets(t *testing.T) {
 	for _, tt := range []struct {
 		target    string

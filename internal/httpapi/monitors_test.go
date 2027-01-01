@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -20,6 +21,8 @@ func TestMonitorAuthentication(t *testing.T) {
 		{"GET", "/api/monitors"},
 		{"POST", "/api/monitors"},
 		{"GET", "/api/monitors/1"},
+		{"GET", "/api/monitors/1/checks"},
+		{"GET", "/api/monitors/1/stats"},
 		{"PUT", "/api/monitors/1"},
 		{"DELETE", "/api/monitors/1"},
 	} {
@@ -48,6 +51,18 @@ func TestMonitorValidation(t *testing.T) {
 		{"GET", collection + "?page=1&page=2", "", "page"},
 		{"GET", collection + "?owner_id=2", "", "query"},
 		{"GET", collection + "/-1", "", "monitorId"},
+		{"GET", collection + "/0/checks", "", "monitorId"},
+		{"GET", collection + "/abc/stats", "", "monitorId"},
+		{"GET", item + "/checks?page_size=101", "", "page_size"},
+		{"GET", item + "/checks?page=-1", "", "page"},
+		{"GET", item + "/checks?page=1&page=2", "", "page"},
+		{"GET", item + "/checks?monitor_id=2", "", "query"},
+		{"GET", item + "/stats?range=", "", "range"},
+		{"GET", item + "/stats?range=1d", "", "range"},
+		{"GET", item + "/stats?range=24h&range=7d", "", "range"},
+		{"GET", item + "/stats?page=1", "", "query"},
+		{"GET", item + "/stats?range=30d&owner_id=2", "", "query"},
+		{"GET", item + "/stats?range=%zz", "", "query"},
 		{"DELETE", collection + "/abc", "", "monitorId"},
 		{"PUT", item, "{}", "body"},
 		{"PUT", item, `{"name":" "}`, "name"},
@@ -85,6 +100,14 @@ func (s monitorStub) Get(context.Context, auth.Session, int64) (monitor.Monitor,
 	return monitor.Monitor{}, s.err
 }
 
+func (s monitorStub) ListChecks(context.Context, auth.Session, int64, int, int) ([]monitor.Check, int64, error) {
+	return nil, 0, s.err
+}
+
+func (s monitorStub) Stats(context.Context, auth.Session, int64, time.Duration) (monitor.Stats, error) {
+	return monitor.Stats{}, s.err
+}
+
 func TestMonitorErrors(t *testing.T) {
 	for _, tt := range []struct {
 		err    error
@@ -102,17 +125,20 @@ func TestMonitorErrors(t *testing.T) {
 					return auth.Session{UserID: 1, Role: "user"}, nil
 				},
 			})
-			rec := apiRequest(router, "GET", "/api/monitors/1", "user-token", "")
-			require.Equal(t, tt.status, rec.Code)
-			assertAPIError(t, rec, tt.code)
-			require.NotContains(t, rec.Body.String(), "private database details")
+			for _, suffix := range []string{"", "/checks", "/stats"} {
+				rec := apiRequest(router, "GET", "/api/monitors/1"+suffix, "user-token", "")
+				require.Equal(t, tt.status, rec.Code)
+				assertAPIError(t, rec, tt.code)
+				require.NotContains(t, rec.Body.String(), "private database details")
+			}
 		})
 	}
 }
 
 func TestMonitorExamples(t *testing.T) {
 	doc := loadOpenAPI(t, httpapi.NewRouter(httpapi.Dependencies{}))
-	for _, path := range []string{"/api/monitors", "/api/monitors/{monitorId}"} {
+	const item = "/api/monitors/{monitorId}"
+	for _, path := range []string{"/api/monitors", item, item + "/checks", item + "/stats"} {
 		for _, operation := range doc.Paths.Value(path).Operations() {
 			require.NotNil(t, operation.Security)
 			require.Contains(t, (*operation.Security)[0], "bearerAuth")
