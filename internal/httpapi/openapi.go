@@ -47,6 +47,7 @@ info:
     | 404 | not_found | No endpoint matches the path. |
     | 404 | user_not_found | The requested user does not exist. |
     | 404 | monitor_not_found | The requested monitor does not exist. |
+    | 404 | incident_not_found | The requested incident does not exist. |
     | 405 | method_not_allowed | Check the Allow response header for supported methods. |
     | 409 | email_taken | This email address is already registered. |
     | 413 | payload_too_large | The body exceeds 1 MiB. |
@@ -544,6 +545,124 @@ paths:
           $ref: '#/components/responses/ValidationFailed'
         '500':
           $ref: '#/components/responses/InternalError'
+  /api/incidents:
+    get:
+      operationId: listIncidents
+      tags: [Incidents]
+      summary: List incidents for your monitors or all monitors as an administrator
+      description: |
+        Incidents are sorted by start time, newest first, then by descending ID.
+        Filters apply together. Dates refer to the UTC day the incident started.
+        Use date for one day or from and to for an inclusive range.
+        Acknowledging an incident leaves its open or resolved status unchanged.
+      security:
+        - bearerAuth: []
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: status
+          in: query
+          schema: {type: string, enum: [open, resolved]}
+        - name: monitor_id
+          in: query
+          schema: {type: integer, format: int64, minimum: 1}
+        - name: acknowledged
+          in: query
+          schema: {type: boolean}
+        - name: date
+          in: query
+          description: A single UTC date. Omit from and to when using this filter.
+          schema: {type: string, format: date}
+        - name: from
+          in: query
+          description: Earliest start time. A date includes the entire day.
+          schema:
+            $ref: '#/components/schemas/IncidentTime'
+        - name: to
+          in: query
+          description: Latest start time. A date includes the entire day.
+          schema:
+            $ref: '#/components/schemas/IncidentTime'
+      responses:
+        '200':
+          description: Matching incidents and the total count before pagination.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IncidentList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/incidents/{incidentId}:
+    parameters:
+      - name: incidentId
+        in: path
+        required: true
+        schema: {type: integer, format: int64, minimum: 1}
+    get:
+      operationId: getIncident
+      tags: [Incidents]
+      summary: Read an incident as the monitor owner or an administrator
+      security:
+        - bearerAuth: []
+      responses:
+        '200':
+          $ref: '#/components/responses/Incident'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/IncidentNotFound'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '500':
+          $ref: '#/components/responses/InternalError'
+    put:
+      operationId: acknowledgeIncident
+      tags: [Incidents]
+      summary: Acknowledge an incident as the monitor owner or an administrator
+      description: |
+        The first acknowledgement records the signed-in user. Repeated requests
+        return the incident with its original acknowledgement. Open and resolved
+        incidents can both be acknowledged. Only the checker resolves incidents.
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [acknowledged]
+              properties:
+                acknowledged: {type: boolean, enum: [true]}
+            example: {acknowledged: true}
+      responses:
+        '200':
+          $ref: '#/components/responses/Incident'
+        '400':
+          $ref: '#/components/responses/InvalidJSON'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/IncidentNotFound'
+        '413':
+          $ref: '#/components/responses/PayloadTooLarge'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/ValidationFailed'
+        '500':
+          $ref: '#/components/responses/InternalError'
   /healthz:
     get:
       operationId: checkLiveness
@@ -884,6 +1003,36 @@ components:
         failed_checks: {type: integer, format: int64, minimum: 0}
         uptime_percentage: {type: number, minimum: 0, maximum: 100, nullable: true}
         average_response_time_ms: {type: number, minimum: 0, nullable: true}
+    IncidentTime:
+      description: A UTC calendar date or an RFC 3339 timestamp with a time zone.
+      oneOf:
+        - {type: string, format: date}
+        - {type: string, format: date-time}
+    Incident:
+      type: object
+      additionalProperties: false
+      required: [id, monitor_id, status, started_at, resolved_at, cause, acknowledged, acknowledged_by]
+      properties:
+        id: {type: integer, format: int64, minimum: 1}
+        monitor_id: {type: integer, format: int64, minimum: 1}
+        status: {type: string, enum: [open, resolved]}
+        started_at: {type: string, format: date-time}
+        resolved_at: {type: string, format: date-time, nullable: true}
+        cause: {type: string}
+        acknowledged: {type: boolean}
+        acknowledged_by: {type: integer, format: int64, minimum: 1, nullable: true}
+    IncidentList:
+      type: object
+      additionalProperties: false
+      required: [incidents, page, page_size, total]
+      properties:
+        incidents:
+          type: array
+          items:
+            $ref: '#/components/schemas/Incident'
+        page: {type: integer, minimum: 1}
+        page_size: {type: integer, minimum: 1, maximum: 100}
+        total: {type: integer, format: int64, minimum: 0}
     ErrorResponse:
       type: object
       additionalProperties: false
@@ -923,6 +1072,23 @@ components:
           type: string
           description: The rule's constraint, such as a minimum length.
   responses:
+    Incident:
+      description: The incident with its current status and acknowledgement.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Incident'
+    IncidentNotFound:
+      description: The requested incident does not exist.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorResponse'
+          example:
+            error:
+              code: incident_not_found
+              message: The requested incident does not exist.
+              request_id: request-123
     Monitor:
       description: The monitor configuration and current health state.
       content:

@@ -18,6 +18,7 @@ import (
 	"github.com/mhrstv/uhms/internal/database"
 	"github.com/mhrstv/uhms/internal/healthcheck"
 	"github.com/mhrstv/uhms/internal/httpapi"
+	"github.com/mhrstv/uhms/internal/incident"
 	"github.com/mhrstv/uhms/internal/monitor"
 	"github.com/mhrstv/uhms/internal/user"
 )
@@ -90,6 +91,7 @@ func run(bootstrapAdmin string) error {
 			PingDB:       db.PingContext,
 			Users:        users,
 			Monitors:     monitor.NewService(orm),
+			Incidents:    incident.NewService(orm),
 			Login:        sessions.Login,
 			Authenticate: sessions.Authenticate,
 			Logout:       sessions.Logout,

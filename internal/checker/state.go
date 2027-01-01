@@ -2,10 +2,10 @@ package checker
 
 import (
 	"errors"
-	"time"
 
 	"gorm.io/gorm"
 
+	"github.com/mhrstv/uhms/internal/incident"
 	"github.com/mhrstv/uhms/internal/monitor"
 )
 
@@ -20,21 +20,14 @@ func transition(status string, failures int, result string, threshold int) (stri
 	return status, failures
 }
 
-type incident struct {
-	ID        int64
-	MonitorID int64
-	StartedAt time.Time
-	Cause     string
-}
-
 func updateIncident(tx *gorm.DB, row monitor.Check, status string) (int64, string, error) {
-	var open incident
+	var open incident.Incident
 	err := tx.Where("monitor_id = ? AND resolved_at IS NULL", row.MonitorID).Take(&open).Error
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return 0, "", err
 	}
 	if status == "down" && open.ID == 0 {
-		open = incident{MonitorID: row.MonitorID, StartedAt: row.CheckedAt, Cause: "check failed"}
+		open = incident.Incident{MonitorID: row.MonitorID, StartedAt: row.CheckedAt, Cause: "check failed"}
 		if row.Error != nil {
 			open.Cause = *row.Error
 		}
