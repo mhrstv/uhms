@@ -15,6 +15,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/mhrstv/uhms/internal/auth"
+	"github.com/mhrstv/uhms/internal/incident"
 	"github.com/mhrstv/uhms/internal/monitor"
 	"github.com/mhrstv/uhms/internal/testmysql"
 	"github.com/mhrstv/uhms/migrations"
@@ -189,8 +190,15 @@ func testTransitions(t *testing.T, db *gorm.DB) {
 		require.Nil(t, current.LockedUntil)
 		require.Equal(t, new(entry.ClaimedAt.Add(time.Minute)), current.NextCheckAt)
 		var open int64
-		require.NoError(t, db.Model(&incident{}).Where("resolved_at IS NULL").Count(&open).Error)
+		require.NoError(t, db.Model(&incident.Incident{}).Where("resolved_at IS NULL").Count(&open).Error)
 		require.Equal(t, tc.open, open)
+		if i == 2 {
+			var outage incident.Incident
+			require.NoError(t, db.Where("monitor_id = ?", m.ID).Take(&outage).Error)
+			actor := auth.Session{UserID: m.OwnerID, Role: auth.RoleUser}
+			_, err := incident.NewService(db).Acknowledge(ctx, actor, outage.ID)
+			require.NoError(t, err)
+		}
 	}
 	var rows []monitor.Check
 	require.NoError(t, db.Order("id").Find(&rows).Error)
@@ -198,10 +206,12 @@ func testTransitions(t *testing.T, db *gorm.DB) {
 	require.Equal(t, failure.StatusCode, rows[2].StatusCode)
 	require.Equal(t, int64(50), rows[2].ResponseTimeMS)
 	require.Equal(t, failure.Error, rows[2].Error)
-	var incidents []incident
+	var incidents []incident.Incident
 	require.NoError(t, db.Find(&incidents).Error)
 	require.Len(t, incidents, 1)
 	require.Equal(t, rows[2].CheckedAt, incidents[0].StartedAt)
+	require.Equal(t, &rows[4].CheckedAt, incidents[0].ResolvedAt)
+	require.Equal(t, &m.OwnerID, incidents[0].AcknowledgedBy)
 	require.Equal(t, *failure.Error, incidents[0].Cause)
 	var events []event
 	require.NoError(t, db.Order("id").Find(&events).Error)

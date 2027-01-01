@@ -20,6 +20,7 @@ import (
 
 	"github.com/mhrstv/uhms/internal/auth"
 	"github.com/mhrstv/uhms/internal/httpapi"
+	"github.com/mhrstv/uhms/internal/incident"
 	"github.com/mhrstv/uhms/internal/monitor"
 	"github.com/mhrstv/uhms/internal/testmysql"
 	"github.com/mhrstv/uhms/internal/user"
@@ -314,8 +315,8 @@ func TestUserProfilesMySQL(t *testing.T) {
 }
 
 type monitorAccounts struct {
-	ownerID             int64
-	owner, other, admin string
+	ownerID, otherID, adminID int64
+	owner, other, admin       string
 }
 
 func monitorAPI(t *testing.T, db *gorm.DB) (http.Handler, monitorAccounts) {
@@ -324,7 +325,8 @@ func monitorAPI(t *testing.T, db *gorm.DB) (http.Handler, monitorAccounts) {
 	sessions, err := auth.NewService(db, auth.Config{Secret: rand.Text() + rand.Text(), TTL: time.Hour})
 	require.NoError(t, err)
 	router := httpapi.NewRouter(httpapi.Dependencies{
-		Users: users, Monitors: monitor.NewService(db), Authenticate: sessions.Authenticate,
+		Users: users, Monitors: monitor.NewService(db), Incidents: incident.NewService(db),
+		Authenticate: sessions.Authenticate,
 	})
 	account := func(email string, admin bool) (int64, string) {
 		t.Helper()
@@ -339,9 +341,131 @@ func monitorAPI(t *testing.T, db *gorm.DB) (http.Handler, monitorAccounts) {
 		return created.ID, token.Value
 	}
 	ownerID, owner := account("owner@example.org", false)
-	_, other := account("other@example.org", false)
-	_, admin := account("admin@example.org", true)
-	return router, monitorAccounts{ownerID, owner, other, admin}
+	otherID, other := account("other@example.org", false)
+	adminID, admin := account("admin@example.org", true)
+	return router, monitorAccounts{
+		ownerID: ownerID, otherID: otherID, adminID: adminID,
+		owner: owner, other: other, admin: admin,
+	}
+}
+
+func TestIncidentsMySQL(t *testing.T) {
+	db := migratedDatabase(t)
+	router, accounts := monitorAPI(t, db)
+	doc := loadOpenAPI(t, router)
+	create := func(ownerID int64, public bool) int64 {
+		t.Helper()
+		actor := auth.Session{UserID: ownerID, Role: auth.RoleUser}
+		entry, err := monitor.NewService(db).Create(t.Context(), actor, monitor.Changes{
+			Name: new("Site"), Type: new("http"), Target: new("https://example.org"), IsPublic: &public,
+		})
+		require.NoError(t, err)
+		return entry.ID
+	}
+	site := create(accounts.ownerID, true)
+	otherSite := create(accounts.ownerID, false)
+	private := create(accounts.otherID, false)
+	const collection = "/api/incidents"
+	request := func(token, method, suffix string, status int) map[string]any {
+		t.Helper()
+		body := ""
+		if method == "PUT" {
+			body = acknowledgeBody
+		}
+		rec := apiRequest(router, method, collection+suffix, token, body)
+		require.Equal(t, status, rec.Code, rec.Body.String())
+		path := collection
+		if strings.HasPrefix(suffix, "/") {
+			path += "/{incidentId}"
+		}
+		response := doc.Paths.Value(path).GetOperation(method).Responses.Status(status)
+		var data map[string]any
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &data))
+		require.NoError(t, response.Value.Content.Get("application/json").Schema.Value.VisitJSON(data))
+		return data
+	}
+	require.Equal(t, map[string]any{
+		"incidents": []any{}, "total": float64(0), "page": float64(1), "page_size": float64(20),
+	}, request(accounts.owner, "GET", "", 200))
+
+	start := time.Date(2026, 1, 2, 0, 0, 0, 0, time.UTC)
+	tomorrow := start.Add(24 * time.Hour)
+	rows := []incident.Incident{
+		{MonitorID: site, StartedAt: start.Add(-time.Hour), ResolvedAt: &start, Cause: "connection failed"},
+		{MonitorID: otherSite, StartedAt: start, ResolvedAt: new(start.Add(time.Minute)), Cause: "check timed out"},
+		{MonitorID: site, StartedAt: tomorrow.Add(-time.Microsecond), Cause: "expected HTTP 200, received 503"},
+		{MonitorID: otherSite, StartedAt: tomorrow, Cause: "connection failed"},
+		{MonitorID: private, StartedAt: tomorrow, Cause: "private cause"},
+	}
+	require.NoError(t, db.Create(&rows).Error)
+	list := func(token, query string, total int, indices ...int) {
+		t.Helper()
+		data := request(token, "GET", query, 200)
+		require.Equal(t, float64(total), data["total"], query)
+		items := data["incidents"].([]any)
+		require.Len(t, items, len(indices), query)
+		for i, index := range indices {
+			require.Equal(t, float64(rows[index].ID), items[i].(map[string]any)["id"], query)
+		}
+	}
+	list(accounts.owner, "", 4, 3, 2, 1, 0)
+	list(accounts.other, "", 1, 4)
+	list(accounts.admin, "?page_size=2", 5, 4, 3)
+	list(accounts.admin, "?page_size=2&page=2", 5, 2, 1)
+	list(accounts.owner, "?page=4&page_size=2", 4)
+	list(accounts.owner, "?status=open", 2, 3, 2)
+	list(accounts.owner, "?status=resolved", 2, 1, 0)
+	list(accounts.owner, "?monitor_id="+strconv.FormatInt(private, 10), 0)
+	list(accounts.admin, "?monitor_id="+strconv.FormatInt(site, 10), 2, 2, 0)
+	list(accounts.owner, "?date=2026-01-02", 2, 2, 1)
+	list(accounts.owner, "?from=2026-01-02&to=2026-01-02", 2, 2, 1)
+	list(accounts.owner, "?from=2026-01-02T02:00:00%2B02:00&to=2026-01-02T00:00:00Z", 1, 1)
+	list(accounts.owner, "?from=2026-01-02T00:00:00.0000001Z", 2, 3, 2)
+	list(accounts.admin, "?to=2026-01-01", 1, 0)
+	list(accounts.owner, "?monitor_id="+strconv.FormatInt(site, 10)+"&status=open&acknowledged=false&date=2026-01-02", 1, 2)
+
+	path := func(index int) string { return "/" + strconv.FormatInt(rows[index].ID, 10) }
+	for _, method := range []string{"GET", "PUT"} {
+		request(accounts.other, method, path(2), 403)
+		request(accounts.owner, method, path(4), 403)
+		request(accounts.admin, method, "/9999", 404)
+	}
+	got := request(accounts.owner, "GET", path(2), 200)
+	require.Equal(t, map[string]any{
+		"id": float64(rows[2].ID), "monitor_id": float64(site), "status": "open", "cause": rows[2].Cause,
+		"started_at": rows[2].StartedAt.Format(time.RFC3339Nano), "resolved_at": nil,
+		"acknowledged": false, "acknowledged_by": nil,
+	}, got)
+	got["acknowledged"] = true
+	got["acknowledged_by"] = float64(accounts.ownerID)
+	require.Equal(t, got, request(accounts.owner, "PUT", path(2), 200))
+	require.Equal(t, got, request(accounts.owner, "PUT", path(2), 200))
+	require.Equal(t, got, request(accounts.admin, "PUT", path(2), 200))
+	require.Equal(t, got, request(accounts.admin, "GET", path(2), 200))
+	resolved := request(accounts.admin, "PUT", path(1), 200)
+	require.Equal(t, "resolved", resolved["status"])
+	require.Equal(t, rows[1].ResolvedAt.Format(time.RFC3339Nano), resolved["resolved_at"])
+	require.Equal(t, float64(accounts.adminID), resolved["acknowledged_by"])
+	list(accounts.owner, "?acknowledged=true", 2, 2, 1)
+	list(accounts.owner, "?status=open&acknowledged=false", 1, 3)
+
+	var wg sync.WaitGroup
+	var responses [2]*httptest.ResponseRecorder
+	begin := make(chan struct{})
+	for i, token := range []string{accounts.owner, accounts.admin} {
+		wg.Go(func() {
+			<-begin
+			responses[i] = apiRequest(router, "PUT", collection+path(3), token, acknowledgeBody)
+		})
+	}
+	close(begin)
+	wg.Wait()
+	saved := request(accounts.owner, "GET", path(3), 200)
+	require.Contains(t, []float64{float64(accounts.ownerID), float64(accounts.adminID)}, saved["acknowledged_by"])
+	for _, rec := range responses {
+		require.Equal(t, 200, rec.Code, rec.Body.String())
+		require.JSONEq(t, jsonString(t, saved), rec.Body.String())
+	}
 }
 
 func TestMonitorsMySQL(t *testing.T) {

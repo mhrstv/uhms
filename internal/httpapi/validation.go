@@ -23,10 +23,14 @@ func normalizeEmail(email string) string {
 	return strings.ToLower(strings.TrimSpace(email))
 }
 
-func resourceID(w http.ResponseWriter, r *http.Request, name string) (int64, bool) {
-	raw := chi.URLParam(r, name)
+func positiveID(raw string) (int64, bool) {
 	id, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || id <= 0 || strconv.FormatInt(id, 10) != raw {
+	return id, err == nil && id > 0 && strconv.FormatInt(id, 10) == raw
+}
+
+func resourceID(w http.ResponseWriter, r *http.Request, name string) (int64, bool) {
+	id, ok := positiveID(chi.URLParam(r, name))
+	if !ok {
 		validationError(w, r, fieldError{Field: name, Rule: "positive_integer"})
 		return 0, false
 	}
